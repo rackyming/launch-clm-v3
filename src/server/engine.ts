@@ -19,7 +19,7 @@ import { NO_CENTER, peekCenter } from "./request-context";
 
 function scopedCenterId() {
   const ctx = peekCenter();
-  if (!ctx?.enforce || !ctx.centerId || ctx.centerId === NO_CENTER) return null;
+  if (!ctx?.centerId || ctx.centerId === NO_CENTER) return null;
   return ctx.centerId;
 }
 

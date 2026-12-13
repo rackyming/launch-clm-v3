@@ -74,6 +74,39 @@ export function RoleSwitch({ users, current }: { users: { id: string; name: stri
   );
 }
 
+export function MultiCenterToggle({ enabled, envLocked }: { enabled: boolean; envLocked: boolean }) {
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button
+        className="btn btn-primary"
+        disabled={envLocked || busy}
+        onClick={async () => {
+          setBusy(true);
+          setMsg("");
+          const res = await fetch("/api/v3/admin/system-config", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ multiCenterEnabled: !enabled }),
+          });
+          const json = await res.json();
+          setBusy(false);
+          if (!json.ok) {
+            setMsg(`${json.error?.code || "ERR"} ${json.error?.message || "保存失败"}`);
+            return;
+          }
+          location.reload();
+        }}
+      >
+        {busy ? "保存中…" : enabled ? "关闭多中心登录" : "开启多中心登录"}
+      </button>
+      {envLocked ? <span className="text-xs text-slate-500">环境变量 MULTI_CENTER_ENABLED 已覆盖数据库，界面开关暂不改变运行值。</span> : null}
+      {msg ? <span className="text-xs text-red-600">{msg}</span> : null}
+    </div>
+  );
+}
+
 export function PostButton({
   url,
   payload,
@@ -125,7 +158,7 @@ export function JsonForm({
   tone = "primary",
 }: {
   url: string;
-  fields: { name: string; label: string; placeholder?: string; type?: string; options?: { value: string; label: string }[] }[];
+  fields: { name: string; label: string; placeholder?: string; type?: string; value?: string; required?: boolean; readOnly?: boolean; options?: { value: string; label: string }[] }[];
   submitLabel: string;
   tone?: "primary" | "danger";
 }) {
@@ -157,7 +190,7 @@ export function JsonForm({
         <label key={field.name} className="block text-xs text-slate-500">
           {field.label}
           {field.options ? (
-            <select name={field.name} className="field mt-1">
+            <select name={field.name} className="field mt-1" defaultValue={field.value}>
               {field.options.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
@@ -165,7 +198,15 @@ export function JsonForm({
               ))}
             </select>
           ) : (
-            <input name={field.name} className="field mt-1" placeholder={field.placeholder} type={field.type || "text"} required />
+            <input
+              name={field.name}
+              className="field mt-1"
+              placeholder={field.placeholder}
+              type={field.type || "text"}
+              defaultValue={field.value}
+              required={field.required !== false}
+              readOnly={field.readOnly}
+            />
           )}
         </label>
       ))}

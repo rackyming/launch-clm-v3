@@ -1,10 +1,12 @@
 import { ROLES } from "@/domain/catalog";
 import { audit, rid } from "./audit";
 import { activeCenterScope } from "./active-scope";
+import { listManagedCenters } from "./center-catalog";
 import { isOrgMember, orgBounds, publicUser } from "./center-scope";
 import { prisma } from "./db";
 import { ApiError } from "./http";
 import { hashPassword } from "./password";
+import { getSystemConfigView } from "./system-config";
 
 const ROLE_CODES = new Set<string>(ROLES.map((role) => role.code));
 
@@ -203,30 +205,43 @@ export async function revokeCenterAccess(actorId: string, centerId: string, acce
 
 export async function getCenterAdminPanel(userId: string) {
   const state = await activeCenterScope();
-  const centers = await prisma.center.findMany({
-    where: { active: true },
-    orderBy: { code: "asc" },
-    include: { roleMaps: true, orgScopes: true },
-  });
-  if (!state.enforce || !state.centerId || state.centerId === "__no_center__") {
-    const users = await prisma.user.findMany({ include: { department: true }, orderBy: { roleCode: "asc" } });
-    return { canManage: false, users: users.map(publicUser), grants: [], centers, current: null, whitelist: [] as string[] };
-  }
+  const config = await getSystemConfigView();
   const actor = await prisma.user.findUnique({ where: { id: userId } });
+  const canConfigure = !!actor?.active && (actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-11");
+  const catalog = canConfigure ? await listManagedCenters() : [];
+  const centerId = state.centerId && state.centerId !== "__no_center__" ? state.centerId : null;
+  const centers = config.multiCenterEnabled
+    ? await prisma.center.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { roleMaps: true, orgScopes: true } })
+    : [];
+  if (!centerId) {
+    const users = await prisma.user.findMany({ include: { department: true }, orderBy: { roleCode: "asc" } });
+    return {
+      canManage: false,
+      canConfigure,
+      config,
+      catalog,
+      users: users.map(publicUser),
+      grants: [],
+      centers,
+      current: null,
+      whitelist: [] as string[],
+      multiCenter: config.multiCenterEnabled,
+    };
+  }
   let canManage = false;
   let whitelist: string[] = [];
   if (actor?.accountKind === "SUPER_ADMIN") {
     canManage = true;
     whitelist = ROLES.map((role) => role.code);
   } else if (actor?.accountKind === "CENTER_ADMIN") {
-    const admin = await prisma.centerAdminScope.findFirst({ where: { userId, centerId: state.centerId, active: true } });
+    const admin = await prisma.centerAdminScope.findFirst({ where: { userId, centerId, active: true } });
     if (admin) {
       canManage = true;
       whitelist = parseList(admin.roleWhitelist);
     }
   }
-  const users = await listCenterMembers(state.centerId, actor?.accountKind === "SUPER_ADMIN");
-  const grants = await listCenterGrants(state.centerId);
-  const current = centers.find((center) => center.id === state.centerId) ?? null;
-  return { canManage, users, grants, centers, current, whitelist };
+  const users = await listCenterMembers(centerId, actor?.accountKind === "SUPER_ADMIN");
+  const grants = config.multiCenterEnabled ? await listCenterGrants(centerId) : [];
+  const current = await prisma.center.findUnique({ where: { id: centerId }, include: { roleMaps: true, orgScopes: true } });
+  return { canManage, canConfigure, config, catalog, users, grants, centers, current, whitelist, multiCenter: config.multiCenterEnabled };
 }

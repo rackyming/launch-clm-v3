@@ -770,3 +770,10 @@ model Session {
 
   @@index([userId])
 }
+
+/// Additive system switches. A missing row means the built-in default (multi-center off).
+model SystemConfig {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -5,12 +5,14 @@ import { useState } from "react";
 export function LoginForm({
   centers,
   fixedCode,
+  multiCenter = false,
   title,
   subtitle,
   hint,
 }: {
   centers: { code: string; name: string; brandTitle: string; brandSubtitle: string }[];
   fixedCode?: string;
+  multiCenter?: boolean;
   title: string;
   subtitle: string;
   hint?: string;
@@ -20,6 +22,7 @@ export function LoginForm({
   const [centerCode, setCenterCode] = useState(fixedCode || centers[0]?.code || "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const showCenters = multiCenter && !fixedCode;
 
   return (
     <div className="grid min-h-screen place-items-center bg-canvas px-4">
@@ -32,7 +35,11 @@ export function LoginForm({
           const res = await fetch("/api/v3/auth/login", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ account, password, centerCode: fixedCode || centerCode }),
+            body: JSON.stringify({
+              account,
+              password,
+              ...(multiCenter || fixedCode ? { centerCode: fixedCode || centerCode } : {}),
+            }),
           });
           const json = await res.json();
           setBusy(false);
@@ -51,7 +58,7 @@ export function LoginForm({
             <p className="text-xs text-slate-500">{subtitle}</p>
           </div>
         </div>
-        {fixedCode ? null : (
+        {showCenters ? (
           <label className="mb-3 block text-xs text-slate-500">
             组织中心
             <select className="field mt-1" value={centerCode} onChange={(event) => setCenterCode(event.target.value)}>
@@ -62,7 +69,7 @@ export function LoginForm({
               ))}
             </select>
           </label>
-        )}
+        ) : null}
         <label className="mb-3 block text-xs text-slate-500">
           邮箱
           <input className="field mt-1" type="email" autoComplete="username" value={account} onChange={(event) => setAccount(event.target.value)} required />
@@ -72,11 +79,11 @@ export function LoginForm({
           <input className="field mt-1" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
         </label>
         {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
-        <button className="btn btn-primary w-full" disabled={busy || !centers.length} type="submit">
+        <button className="btn btn-primary w-full" disabled={busy || (multiCenter && !centers.length)} type="submit">
           {busy ? "登录中…" : "登录"}
         </button>
         {hint ? <p className="mt-3 text-xs text-slate-400">{hint}</p> : null}
-        {!fixedCode && centers.length ? (
+        {showCenters && centers.length ? (
           <div className="mt-4 flex flex-wrap gap-2 text-xs">
             {centers.map((center) => (
               <a key={center.code} className="text-action" href={`/c/${center.code}/login`}>

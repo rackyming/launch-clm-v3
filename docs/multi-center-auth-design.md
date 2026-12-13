@@ -4,6 +4,8 @@
 
 `AUTH_MODE=demo` 保留原来的 `yz_user` 免密切换，只给本地演示和回归。默认以及 `AUTH_MODE=production` 走密码和会话，不再自动写入 `yz_user`。
 
+多中心本身也是开关。`SystemConfig.multi_center_enabled` 缺省或为 `false` 时，系统按单中心运行：登录不需要中心，`/c/{code}/login` 重定向到 `/login`，会话和新合同归到默认中心，`LOGIN_DENIED_CENTER`、`CENTER_SWITCH_DENIED` 和跨中心合同 `403 ERR-SCOPE-001` 不生效。法人、角色、参与关系以及 ROLE-11 / ROLE-12 的审批和脱敏红线保持原样。设为 `true`，或用环境变量 `MULTI_CENTER_ENABLED=true` 覆盖后，恢复中心选择、独立入口、切换审计和数据隔离。默认中心 code 存在 `default_center_code`（环境变量 `DEFAULT_CENTER_CODE` 优先）。只有超级管理员和 ROLE-11 能改这两项，也只有他们能增删改中心。中心名单来自 `Center` 表，不再写死某个 code。
+
 ## 1. 运行时结构
 
 ```text
@@ -45,7 +47,9 @@ handleApi + AsyncLocalStorage(centerId, accessMode)
 
 `Contract.centerId` 可空。新合同写入当前会话的中心。历史行没有 `centerId` 时，若法人或部门落在该中心的 `CenterOrgScope` 里，仍算这个中心的数据，避免旧库在回填完成前被误伤。一旦写上 `centerId`，就只属于那个中心。
 
-种子预置三个中心：
+普通 `npm run db:seed` 只确保一个 code 为 `default` 的中心，并写入 `multi_center_enabled=false`。`SEED_MULTI_CENTER=1` 时才额外准备下面这组演示夹具：
+
+种子在显式多中心演示时预置的中心：
 
 | code | 名称 | 组织范围 | 示例账号 |
 | --- | --- | --- | --- |
@@ -147,6 +151,10 @@ M-21 在原组织表上增加当前中心、角色映射、用户停用、建用
 | POST | `/api/v3/admin/center/users/password` | `{ userId, password }` |
 | GET/POST | `/api/v3/admin/center/access` | 授权列表 / `{ email, scope, reason }` |
 | POST | `/api/v3/admin/center/access/revoke` | `{ accessId }` |
+| GET/POST | `/api/v3/admin/system-config` | 读或改 `multiCenterEnabled`、`defaultCenterCode`。仅超级管理员或 ROLE-11 |
+| GET/POST | `/api/v3/admin/centers` | 中心目录 / 新增 `{ code, name, brandTitle, brandSubtitle }` |
+| POST | `/api/v3/admin/centers/update` | 改名称、code、品牌文案、启用停用。默认中心不可停用 |
+| POST | `/api/v3/admin/centers/delete` | 无合同、用户、会话、授权时删除；否则停用。默认中心拒绝 |
 
 钉钉决策卡回调 `POST /api/v3/dingtalk/callback` 和 `POST /api/v3/dingtalk/{cardId}/heartbeat`，以及 `/mobile/dingtalk/...`，仍按卡片 id 作为能力链接，不走中心会话。这是 K4 原设计，避免把 30 秒决策卡拦在登录页外面。卡片 id 应保持不可猜测；它不是跨中心列表的入口。
 
@@ -237,7 +245,7 @@ COOKIE_SECURE=1
 sudo -u launch npx prisma db push
 ```
 
-第一次给已有用户补中心和空密码。`BOOTSTRAP_PASSWORD` 只在这一次传入，至少 8 位，用完即从 shell history 和环境里去掉。脚本不会覆盖已经有哈希的密码，也不会创建华南/海外的演示用户；它把尚未绑定的法人归到 `hq`，给 `centerId` 为空的合同按法人/部门回填，并写上 `homeCenterId`。
+第一次给已有用户补中心和空密码。`BOOTSTRAP_PASSWORD` 只在这一次传入，至少 8 位，用完即从 shell history 和环境里去掉。脚本不会覆盖已经有哈希的密码，也不会创建华南/海外或其他示例中心。库里还没有中心时才创建 code 为 `default` 的默认中心；已经有中心时沿用配置的 `default_center_code`，没有这项配置就沿用最早的那个中心。尚未绑定的法人归到这个默认中心。`centerId` 为空的合同按法人/部门回填，并写上 `homeCenterId`。`multi_center_enabled` 只在缺记录时写成 `false`，已有的 `true` 不会被改掉。升级后若要恢复多中心隔离，由超级管理员或 ROLE-11 在 M-21 打开开关。
 
 ```bash
 sudo -u launch env BOOTSTRAP_PASSWORD='替换成一次性初始口令' npm run db:backfill-centers

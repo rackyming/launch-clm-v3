@@ -311,7 +311,7 @@ export async function Org({ userId }: { userId: string }) {
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">M-21 组织权限与数据范围</h1>
-      <p className="text-sm text-slate-500">法人 × 角色 × 参与关系，并按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。</p>
+      <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。多中心登录默认关闭；开启后按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。</p>
       <CenterAdminSection userId={userId} />
       <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />
       <div className="text-xs text-slate-400">{bundle.syncs[0]?.summary}</div>

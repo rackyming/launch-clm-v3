@@ -7,6 +7,7 @@ export function Shell({
   demo,
   center,
   centers,
+  multiCenter = false,
   children,
 }: {
   user: { id: string; name: string; roleCode: string; title: string; department?: { name: string } | null; accountKind?: string } | null;
@@ -14,6 +15,7 @@ export function Shell({
   demo: boolean;
   center: { code: string; name: string; brandTitle?: string; brandSubtitle?: string } | null;
   centers: { code: string; name: string }[];
+  multiCenter?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -34,7 +36,7 @@ export function Shell({
           <form action="/m/14" className="ml-auto">
             <input name="q" placeholder="搜索合同名称 / 编号 / 相对方" className="field w-52 py-1.5" />
           </form>
-          {center ? <CenterSwitch centers={centers.length ? centers : [center]} current={center.code} /> : null}
+          {multiCenter && center ? <CenterSwitch centers={centers.length ? centers : [center]} current={center.code} /> : null}
           {demo ? <RoleSwitch users={users} current={user?.id || "user-li"} /> : <LogoutButton />}
           <div className="text-right text-xs leading-4">
             <div className="font-semibold text-ink">{user?.name}</div>
