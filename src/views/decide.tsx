@@ -1,11 +1,14 @@
 import Link from "next/link";
+import { ApprovalPanel } from "@/components/approval-flow";
 import { JsonForm, PostButton, ReadGate } from "@/components/client";
+import { ModeToggle } from "@/components/mode-toggle";
 import { yuan } from "@/components/ui";
-import { contractDetail } from "@/server/queries";
+import { contractDetail, listUsers } from "@/server/queries";
+import { getUiMode } from "@/server/ui-mode";
 import { Denied } from "./initiate";
 
 export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: string }) {
-  const detail = await contractDetail(userId, id);
+  const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
   if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const instance = contract.instances[0];
@@ -16,24 +19,49 @@ export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: 
   const high = contract.risks.filter((risk) => risk.level === "HIGH");
   return (
     <div className="space-y-3">
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-xs font-semibold text-action">M-05 审批决策页 · {contract.name}</div>
           <p className="text-xs text-slate-500">{contract.contractNo} · 本系统是唯一主审批引擎，钉钉只同步结论</p>
         </div>
-        <div className="flex gap-2">
-          <span className="tag bg-amber-50 text-amber-700">{contract.tierLabel}</span>
-          {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
-          <Link className="btn btn-ghost" href="/mobile/dingtalk/card-huang">钉钉卡片</Link>
+        <div className="flex flex-col items-end gap-2">
+          <ModeToggle mode={mode} />
+          <div className="flex gap-2">
+            <span className="tag bg-amber-50 text-amber-700">{contract.tierLabel}</span>
+            {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
+            <Link className="btn btn-ghost" href="/mobile/dingtalk/card-huang">钉钉卡片</Link>
+          </div>
         </div>
       </div>
-      <section className="card grid grid-cols-4 gap-3 p-4 text-sm">
+      <ApprovalPanel
+        mode={mode}
+        currentNode={contract.currentNode}
+        tasks={contract.instances.flatMap((instance) => instance.tasks).map((task) => ({
+          nodeCode: task.nodeCode,
+          nodeName: task.nodeName,
+          status: task.status,
+          assigneeId: task.assigneeId,
+          roleCode: task.roleCode,
+          kind: task.kind,
+        }))}
+        opinions={detail.opinions.map((opinion) => ({
+          userId: opinion.userId,
+          kind: opinion.kind,
+          hidden: opinion.hidden,
+          conclusion: opinion.hidden ? "" : opinion.conclusion,
+          reason: opinion.hidden ? null : opinion.reason,
+          userName: opinion.userName,
+          userTitle: opinion.userTitle,
+        }))}
+        people={people.map((person) => ({ id: person.id, name: person.name, roleCode: person.roleCode, title: person.title }))}
+      />
+      <section className="card grid grid-cols-1 gap-3 p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="审批计价金额" value={yuan(contract.approvalAmount)} hint="本位币 · 含税" />
         <Stat label="金额档 / 决策线" value={contract.tierLabel || "—"} hint="销售管理小组" />
         <Stat label="未闭环高风险" value={`${high.filter((item) => !["RESOLVED", "INVALIDATED"].includes(item.status)).length}/${Math.max(high.length, 1)}`} hint="须逐项表态" />
         <Stat label="企查查 · 金额一致性" value="无高风险" hint="大小写 · 明细 · 表单一致" />
       </section>
-      <div className="grid grid-cols-[1.2fr_.8fr] gap-3">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1.2fr_.8fr]">
         <div className="space-y-3">
           <ReadGate contractId={id} taskId={myTask?.id} initialMs={detail.session?.elapsedMs || 0} requiredMs={15000} expandedInitial={!!detail.session?.contextExpanded}>
             <p className="mt-2 text-sm text-slate-600">{contract.background}</p>

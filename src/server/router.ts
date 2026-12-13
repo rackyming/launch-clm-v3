@@ -31,7 +31,10 @@ import {
   rollbackImport,
   routePreview,
   runHrSync,
+  saveAclMatrix,
   saveConfig,
+  saveDeptMode,
+  saveUiMode,
   signedReturn,
   submitContract,
   submitPackage,
@@ -251,5 +254,8 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }) {
   if (path === "admin/handover") return handover(userId, body as never);
   if (path === "admin/config") return saveConfig(userId, String(body.key), String(body.value));
   if (path === "admin/hr-sync") return runHrSync(userId);
+  if (path === "me/ui-mode") return saveUiMode(userId, String(body.mode || ""));
+  if (path === "admin/acl-matrix") return saveAclMatrix(userId, body.matrix ?? body);
+  if (path === "admin/dept-mode") return saveDeptMode(userId, String(body.departmentId || ""), String(body.mode || ""));
   throw new Error(`未知接口 ${path}`);
 }
