@@ -1,9 +1,16 @@
 import Link from "next/link";
+import { ApprovalPanel } from "@/components/approval-flow";
 import { JsonForm, PostButton } from "@/components/client";
+import { ContractLedger } from "@/components/ledger";
+import { AclMatrix } from "@/components/acl-matrix";
+import { ModeToggle } from "@/components/mode-toggle";
+import { OrgBoard } from "@/components/org-board";
 import { Section, yuan } from "@/components/ui";
+import { parseDeptModes, readAclMatrix } from "@/domain/acl-matrix";
 import { accessLevel } from "@/domain/permissions";
 import { formalityIndex } from "@/domain/formality";
-import { dashboardBundle, contractDetail } from "@/server/queries";
+import { dashboardBundle, contractDetail, ledger, listUsers } from "@/server/queries";
+import { getUiMode } from "@/server/ui-mode";
 import { Denied } from "./initiate";
 import { SIG_WEIGHTS } from "@/domain/catalog";
 
@@ -13,7 +20,7 @@ function money(actor: { id: string; roleCode: string; departmentId: string; lega
 }
 
 export async function Detail({ userId, id = "c-byd" }: { userId: string; id?: string }) {
-  const detail = await contractDetail(userId, id);
+  const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
   if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const chain = [
@@ -22,23 +29,43 @@ export async function Detail({ userId, id = "c-byd" }: { userId: string; id?: st
   ];
   return (
     <div className="space-y-3">
-      <div>
-        <div className="text-xs font-semibold text-action">M-03 合同详情</div>
-        <h1 className="text-lg font-semibold">{contract.name}</h1>
-        <p className="text-xs text-slate-500">{contract.contractNo} · {contract.statusLabel} · {contract.currentNode} · {contract.owner.name} · {contract.department.name}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-action">M-03 合同详情</div>
+          <h1 className="text-lg font-semibold">{contract.name}</h1>
+          <p className="text-xs text-slate-500">{contract.contractNo} · {contract.statusLabel} · {contract.currentNode} · {contract.owner.name} · {contract.department.name}</p>
+        </div>
+        <ModeToggle mode={mode} />
       </div>
-      <div className="grid grid-cols-4 gap-3 text-sm">
+      <ApprovalPanel
+        mode={mode}
+        currentNode={contract.currentNode}
+        tasks={contract.instances.flatMap((instance) => instance.tasks).map((task) => ({
+          nodeCode: task.nodeCode,
+          nodeName: task.nodeName,
+          status: task.status,
+          assigneeId: task.assigneeId,
+          roleCode: task.roleCode,
+          kind: task.kind,
+        }))}
+        opinions={detail.opinions.map((opinion) => ({
+          userId: opinion.userId,
+          kind: opinion.kind,
+          hidden: opinion.hidden,
+          conclusion: opinion.hidden ? "" : opinion.conclusion,
+          reason: opinion.hidden ? null : opinion.reason,
+          userName: opinion.userName,
+          userTitle: opinion.userTitle,
+        }))}
+        people={people.map((person) => ({ id: person.id, name: person.name, roleCode: person.roleCode, title: person.title }))}
+      />
+      <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
         <section className="card p-3"><div className="text-xs text-slate-400">金额档</div><b>{contract.tierLabel}</b><div>{yuan(contract.approvalAmount)}</div></section>
         <section className="card p-3"><div className="text-xs text-slate-400">相对方</div><b>{contract.parties[0]?.counterparty.name}</b></section>
         <section className="card p-3"><div className="text-xs text-slate-400">定稿锁</div><b>{contract.finalCode || contract.locks[0]?.code || "未定稿"}</b></section>
         <section className="card p-3"><div className="text-xs text-slate-400">关系链</div><b>{chain.length ? chain.join("；") : contract.relationType}</b></section>
       </div>
       <Section title="正文"><pre className="whitespace-pre-wrap text-sm leading-6">{contract.bodyText}</pre></Section>
-      <Section title="审批任务">
-        {contract.instances.flatMap((instance) => instance.tasks).map((task) => (
-          <div key={task.id} className="flex justify-between border-t border-slate-100 py-1 text-sm"><span>{task.nodeCode} {task.nodeName} · {task.kind}</span><span>{task.status}</span></div>
-        ))}
-      </Section>
       <div className="flex gap-2">
         <Link className="btn btn-ghost" href={`/m/04?id=${id}`}>审查</Link>
         <Link className="btn btn-ghost" href={`/m/05?id=${id}`}>决策</Link>
@@ -172,27 +199,21 @@ export async function Counterparties({ userId }: { userId: string }) {
 }
 
 export async function Search({ userId, q = "" }: { userId: string; q?: string }) {
-  const bundle = await dashboardBundle(userId);
-  const rows = bundle.contracts.filter((contract) => !q || contract.name.includes(q) || contract.contractNo.includes(q) || contract.parties.some((party) => party.counterparty.name.includes(q)));
+  const [rows, mode] = await Promise.all([ledger(userId), getUiMode(userId)]);
+  const visible = rows.filter((contract) => contract.access !== "NONE" && contract.name);
+  const matched = visible.filter((contract) => !q || contract.name.includes(q) || contract.contractNo.includes(q) || contract.counterparty.includes(q));
   return (
     <div>
-      <h1 className="mb-3 text-lg font-semibold">M-14 台账检索借阅</h1>
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-action">M-14 台账检索借阅</div>
+          <h1 className="text-lg font-semibold">合同台账</h1>
+          <p className="text-sm text-slate-500">可见 {matched.length} 份。无权合同在查询时滤除，两种视图都不会画出它们。</p>
+        </div>
+        <ModeToggle mode={mode} />
+      </div>
       <form className="mb-3"><input name="q" defaultValue={q} className="field max-w-md" placeholder="名称 / 编号 / 相对方" /></form>
-      <section className="card overflow-hidden">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-2">编号</th><th>名称</th><th>状态</th><th>金额</th></tr></thead>
-          <tbody>
-            {rows.map((contract) => (
-              <tr key={contract.id} className="border-t">
-                <td className="px-3 py-2">{contract.contractNo}</td>
-                <td><Link className="text-action" href={`/m/03?id=${contract.id}`}>{contract.name}</Link></td>
-                <td>{contract.status}</td>
-                <td>{money(bundle.actor, contract, bundle.centerWide)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <ContractLedger mode={mode} rows={matched} />
     </div>
   );
 }
@@ -306,13 +327,69 @@ export async function Routes({ userId }: { userId: string }) {
 }
 
 export async function Org({ userId }: { userId: string }) {
-  const bundle = await dashboardBundle(userId);
+  const [bundle, users, mode] = await Promise.all([dashboardBundle(userId), listUsers(), getUiMode(userId)]);
   const { CenterAdminSection } = await import("./center-admin");
+  const deptModes = parseDeptModes(bundle.configs.find((item) => item.key === "org.deptMode")?.value);
+  const matrix = readAclMatrix(bundle.configs.find((item) => item.key === "acl.matrix")?.value);
+  const members = users.map((user) => ({ id: user.id, name: user.name, title: user.title, roleCode: user.roleCode, departmentId: user.departmentId, departmentName: user.department.name }));
+  const departments = [...new Map(members.map((user) => [user.departmentId, user.departmentName])).entries()]
+    .map(([id, name]) => ({
+      id,
+      name,
+      mode: deptModes[id] || "oa" as const,
+      members: members.filter((user) => user.departmentId === id && ["ROLE-01", "ROLE-02", "ROLE-03"].includes(user.roleCode)),
+    }))
+    .filter((dept) => dept.members.length);
+  const canEditMatrix = bundle.actor.roleCode === "ROLE-11";
+  const canEditDept = bundle.actor.roleCode === "ROLE-11" || bundle.actor.roleCode === "ROLE-12";
   return (
     <div className="space-y-3">
-      <h1 className="text-lg font-semibold">M-21 组织权限与数据范围</h1>
-      <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。多中心登录默认关闭；开启后按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-semibold text-action">M-21 组织权限</div>
+          <h1 className="text-lg font-semibold">角色与权限配置</h1>
+          <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。多中心登录默认关闭；开启后按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。ROLE-11 / ROLE-12 不能产生业务审批结论。</p>
+        </div>
+        <ModeToggle mode={mode} />
+      </div>
       <CenterAdminSection userId={userId} />
+      {mode === "visual" ? (
+        <OrgBoard
+          departments={departments}
+          users={members}
+          matrix={matrix}
+          actorRole={bundle.actor.roleCode}
+          canEditMatrix={canEditMatrix}
+          canEditDept={canEditDept}
+          syncSummary={bundle.syncs[0]?.summary || ""}
+        />
+      ) : (
+        <div className="space-y-3">
+          <section className="card overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="px-2 py-1.5 font-medium">角色</th>
+                  <th className="px-2 py-1.5 font-medium">姓名</th>
+                  <th className="px-2 py-1.5 font-medium">职务</th>
+                  <th className="px-2 py-1.5 font-medium">部门</th>
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((user) => (
+                  <tr key={user.id} className="border-t border-slate-100">
+                    <td className="px-2 py-1">{user.roleCode}</td>
+                    <td className="px-2 py-1">{user.name}</td>
+                    <td className="px-2 py-1">{user.title}</td>
+                    <td className="px-2 py-1">{user.departmentName}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          <AclMatrix initial={matrix} initialRole={bundle.actor.roleCode} canEdit={canEditMatrix} variant="table" />
+        </div>
+      )}
       <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />
       <div className="text-xs text-slate-400">{bundle.syncs[0]?.summary}</div>
     </div>

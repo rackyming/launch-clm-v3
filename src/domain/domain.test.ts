@@ -9,6 +9,9 @@ import { accessLevel, assertBusinessApproval, redactContract } from "./permissio
 import { planRoute } from "./route";
 import { screenContract } from "./rules";
 import { canWithdraw, transition } from "./state";
+import { cellLocked, defaultAclMatrix, parseDeptModes, readAclMatrix, sanitizeAclMatrix } from "./acl-matrix";
+import { flowHorizon, flowNodeState, opinionCaption, urgencyOf } from "./flow-view";
+import { resolveUiMode } from "./ui-mode";
 import { countersignGate, judgeBallots, opinionVisible } from "./vote";
 
 const actor = (role: string, id = "u1") => ({
@@ -367,6 +370,56 @@ describe("permissions, clean export, diff, rules, state", () => {
     );
     expect(degraded.degradedRules.length).toBeGreaterThan(0);
     expect(degraded.findings.some((f) => f.aiIncomplete)).toBe(true);
+  });
+
+  it("opens the first visit in graphical mode and keeps a device choice ahead of the account field", () => {
+    expect(resolveUiMode({})).toBe("visual");
+    expect(resolveUiMode({ cookie: null, stored: null })).toBe("visual");
+    expect(resolveUiMode({ stored: "table" })).toBe("table");
+    expect(resolveUiMode({ cookie: "visual", stored: "table" })).toBe("visual");
+    expect(resolveUiMode({ cookie: "nope", stored: "nope" })).toBe("visual");
+  });
+
+  it("locks review and approval cells for configuration and operations roles", () => {
+    expect(cellLocked("ROLE-11", "review")).toBe(true);
+    expect(cellLocked("ROLE-11", "approve")).toBe(true);
+    expect(cellLocked("ROLE-12", "approve")).toBe(true);
+    expect(cellLocked("ROLE-12", "read")).toBe(false);
+    expect(cellLocked("ROLE-06", "approve")).toBe(false);
+    const defaults = defaultAclMatrix();
+    expect(defaults["ROLE-11"]["M-05"].review).toBe(false);
+    expect(defaults["ROLE-11"]["M-05"].approve).toBe(false);
+    expect(defaults["ROLE-12"]["M-05"].approve).toBe(false);
+    expect(defaults["ROLE-06"]["M-05"].approve).toBe(true);
+    expect(defaults["ROLE-01"]["M-02"].write).toBe(true);
+    const forced = sanitizeAclMatrix({
+      "ROLE-12": { "M-05": { read: true, write: false, review: true, approve: true, config: false } },
+    });
+    expect(forced["ROLE-12"]["M-05"].review).toBe(false);
+    expect(forced["ROLE-12"]["M-05"].approve).toBe(false);
+    expect(forced["ROLE-12"]["M-05"].read).toBe(true);
+    const parsed = readAclMatrix(JSON.stringify({ "ROLE-11": { "M-21": { review: true, approve: true, config: true } } }));
+    expect(parsed["ROLE-11"]["M-21"].review).toBe(false);
+    expect(parsed["ROLE-11"]["M-21"].approve).toBe(false);
+    expect(parsed["ROLE-11"]["M-21"].config).toBe(true);
+    expect(parseDeptModes('{"d-legal":"manual","d-sales":"oa","bad":"x"}')).toEqual({ "d-legal": "manual", "d-sales": "oa" });
+  });
+
+  it("hides countersign text and classifies approval nodes and urgency", () => {
+    const secret = "只有提交后才能看到的理由";
+    expect(opinionCaption({ hidden: true, conclusion: "AGREE", reason: secret })).toBe("意见不可见");
+    expect(opinionCaption({ hidden: true, conclusion: "AGREE", reason: secret }).includes(secret)).toBe(false);
+    expect(opinionCaption(null, true)).toBe("待审");
+    expect(opinionCaption({ hidden: false, conclusion: "AGREE", reason: "口径一致" })).toBe("同意 · 口径一致");
+    expect(flowNodeState({ index: 4, currentIndex: 4, hasTasks: true, pending: true, allDone: false })).toBe("current");
+    expect(flowNodeState({ index: 2, currentIndex: 4, hasTasks: true, pending: false, allDone: true })).toBe("done");
+    expect(flowNodeState({ index: 6, currentIndex: 4, hasTasks: false, pending: false, allDone: false })).toBe("upcoming");
+    expect(flowHorizon(4, [2, 4], 14)).toBe(5);
+    expect(flowHorizon(10, [], 14)).toBe(11);
+    expect(urgencyOf({ dueAt: new Date(Date.now() - 1000).toISOString(), urgent: false })).toBe("overdue");
+    expect(urgencyOf({ dueAt: null, urgent: true })).toBe("urgent");
+    expect(urgencyOf({ dueAt: new Date(Date.now() + 3600000).toISOString(), urgent: false })).toBe("soon");
+    expect(urgencyOf({ dueAt: new Date(Date.now() + 48 * 3600000).toISOString(), urgent: false })).toBe("normal");
   });
 
   it("follows the contract state machine and blocks a late withdrawal", () => {

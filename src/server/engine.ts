@@ -11,6 +11,8 @@ import { scanCleanExport, stripInternal, externalFileName } from "@/domain/clean
 import { diffClauses } from "@/domain/diff";
 import { formalityIndex } from "@/domain/formality";
 import { assertNotSelfFinal } from "@/domain/permissions";
+import { parseDeptModes, sanitizeAclMatrix } from "@/domain/acl-matrix";
+import { parseUiMode } from "@/domain/ui-mode";
 import { llmExtract, llmReview, ocrPages, pushDingtalk, qccLookup, hrSync } from "./adapters";
 import { audit, cfg, enforceContractCenter, loadActor, requireApprover, requireBody, requireVisible, rid, setCfg } from "./access";
 import { prisma } from "./db";
@@ -1167,17 +1169,56 @@ export async function saveConfig(userId: string, key: string, value: string) {
   const actor = await loadActor(userId);
   if (!["ROLE-11", "ROLE-12"].includes(actor.roleCode)) throw new ApiError("ERR-AUTH-004");
   if (key.startsWith("approval.") && actor.roleCode === "ROLE-12") throw new ApiError("ERR-AUTH-004");
+  if (key === "acl.matrix" || key === "org.deptMode") throw new ApiError("ERR-AUTH-004", 403, "请使用矩阵或部门维护接口");
   await setCfg(key, value);
   await audit(actor.id, "config.save", "config", key, value);
   return { key, value };
+}
+
+export async function saveUiMode(userId: string, mode: string) {
+  const actor = await loadActor(userId);
+  const parsed = parseUiMode(mode);
+  if (!parsed) throw new ApiError("ERR-AUTH-003", 400, "界面模式仅支持图形化或表格");
+  await prisma.user.update({ where: { id: actor.id }, data: { uiMode: parsed } });
+  return { mode: parsed };
+}
+
+export async function saveAclMatrix(userId: string, matrix: unknown) {
+  const actor = await loadActor(userId);
+  if (actor.roleCode !== "ROLE-11") throw new ApiError("ERR-AUTH-004");
+  const clean = sanitizeAclMatrix(matrix);
+  await setCfg("acl.matrix", JSON.stringify(clean));
+  await audit(actor.id, "acl.matrix", "config", "acl.matrix", "更新模块权限矩阵");
+  return clean;
+}
+
+export async function saveDeptMode(userId: string, departmentId: string, mode: string) {
+  const actor = await loadActor(userId);
+  if (actor.roleCode !== "ROLE-11" && actor.roleCode !== "ROLE-12") throw new ApiError("ERR-AUTH-003");
+  if (mode !== "oa" && mode !== "manual") throw new ApiError("ERR-AUTH-003", 400, "部门维护方式仅支持 OA 同步或手工维护");
+  if (!departmentId) throw new ApiError("ERR-AUTH-003", 400, "缺少部门");
+  const dept = await prisma.department.findUnique({ where: { id: departmentId } });
+  if (!dept) throw new ApiError("ERR-SCOPE-001", 404, "部门不存在");
+  const current = parseDeptModes(await cfg("org.deptMode", "{}"));
+  current[departmentId] = mode;
+  await setCfg("org.deptMode", JSON.stringify(current));
+  await audit(actor.id, "org.deptMode", "department", departmentId, mode);
+  return current;
 }
 
 export async function runHrSync(userId: string) {
   const actor = await loadActor(userId);
   if (actor.roleCode !== "ROLE-12" && actor.roleCode !== "ROLE-11") throw new ApiError("ERR-AUTH-003");
   const result = await hrSync();
-  await prisma.orgSyncLog.create({ data: { id: rid("org"), source: result.source, summary: result.note } });
-  return result;
+  const modes = parseDeptModes(await cfg("org.deptMode", "{}"));
+  const manualIds = Object.entries(modes).filter(([, mode]) => mode === "manual").map(([id]) => id);
+  let note = result.note;
+  if (manualIds.length) {
+    const depts = await prisma.department.findMany({ where: { id: { in: manualIds } } });
+    note = `${result.note} 手工维护部门未覆盖：${depts.map((dept) => dept.name).join("、")}。`;
+  }
+  await prisma.orgSyncLog.create({ data: { id: rid("org"), source: result.source, summary: note } });
+  return { ...result, note, skippedDepartments: manualIds };
 }
 
 export async function recordFormality(userId: string, contractId: string, signals: { sig01: number; sig02: number; sig03: number; sig04: number; sig05: number; sig06: number }) {

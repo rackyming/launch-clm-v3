@@ -28,12 +28,12 @@ const tabs = [
 export function SideNav() {
   const code = usePathname().match(/\/m\/(\d+)/)?.[1] || "01";
   return (
-    <nav className="flex-1 overflow-auto px-2 pb-4">
+    <nav className="flex max-w-full gap-1 overflow-x-auto px-2 pb-2 min-[861px]:block min-[861px]:flex-1 min-[861px]:overflow-y-auto min-[861px]:overflow-x-hidden min-[861px]:pb-4">
       {groups.map((group) => (
-        <div key={group.title} className="mb-3">
-          <div className="px-2 py-1 text-[11px] tracking-wide text-slate-400">{group.title}</div>
+        <div key={group.title} className="flex shrink-0 items-center gap-1 min-[861px]:mb-3 min-[861px]:block">
+          <div className="hidden px-2 py-1 text-[11px] tracking-wide text-slate-400 min-[861px]:block">{group.title}</div>
           {group.items.map(([id, label]) => (
-            <Link key={id} href={`/m/${id}`} className={`mb-0.5 block rounded-md px-2 py-1.5 text-[13px] ${code === id ? "bg-action text-white" : "text-slate-200 hover:bg-white/10"}`}>
+            <Link key={id} href={`/m/${id}`} className={`mb-0.5 block whitespace-nowrap rounded-md px-2 py-1.5 text-[13px] ${code === id ? "bg-action text-white" : "text-slate-200 hover:bg-white/10"}`}>
               {label}
             </Link>
           ))}
@@ -46,7 +46,7 @@ export function SideNav() {
 export function TopTabs() {
   const code = usePathname().match(/\/m\/(\d+)/)?.[1] || "01";
   return (
-    <nav className="flex items-center gap-1 text-sm">
+    <nav className="flex min-w-0 max-w-full flex-1 items-center gap-1 overflow-x-auto text-sm">
       {tabs.map(([id, label]) => (
         <Link key={id} href={`/m/${id}`} className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] ${code === id ? "font-semibold text-action" : "text-slate-600 hover:bg-slate-50"}`}>
           {label}
