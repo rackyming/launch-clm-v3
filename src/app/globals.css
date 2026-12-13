@@ -24,3 +24,9 @@ button, input, select, textarea { font-family: inherit; }
 .tag { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; line-height: 18px; }
 .field { width: 100%; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #fff; }
 .field:focus { outline: 2px solid #bfdbfe; border-color: #1677ff; }
+.approval-flow { display: flex; gap: 10px; margin: 0; overflow-x: auto; padding: 0 0 6px; list-style: none; }
+.approval-flow > li { min-width: 180px; flex: 1 0 180px; }
+@media (max-width: 860px) {
+  .approval-flow { flex-direction: column; overflow: visible; }
+  .approval-flow > li { min-width: 0; flex-basis: auto; }
+}

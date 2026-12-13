@@ -36,6 +36,7 @@ model User {
   email          String
   active         Boolean   @default(true)
   bodyGrantUntil DateTime?
+  uiMode         String?
   owned          Contract[] @relation("Owner")
 }
 

@@ -162,4 +162,30 @@ describe("approval engine integration", () => {
     const fresh = await prisma.contract.findUnique({ where: { id: contract!.id } });
     expect(fresh?.status).toBe("REJECTED");
   });
+
+  it("stores a personal ui mode and refuses to unlock review or approval for ROLE-11 and ROLE-12", async () => {
+    const saved = await handleApi({ method: "POST", path: "me/ui-mode", userId: "user-li", body: { mode: "table" } });
+    expect(saved.body.ok).toBe(true);
+    expect((await prisma.user.findUnique({ where: { id: "user-li" } }))?.uiMode).toBe("table");
+    const bad = await handleApi({ method: "POST", path: "me/ui-mode", userId: "user-li", body: { mode: "kanban" } });
+    expect(bad.body.ok).toBe(false);
+    expect((await prisma.user.findUnique({ where: { id: "user-li" } }))?.uiMode).toBe("table");
+
+    const denied = await handleApi({ method: "POST", path: "admin/acl-matrix", userId: "user-it", body: { matrix: {} } });
+    expect(denied.body.ok).toBe(false);
+    if (!denied.body.ok) expect(denied.body.error.code).toBe("ERR-AUTH-004");
+
+    const matrix = await handleApi({
+      method: "POST",
+      path: "admin/acl-matrix",
+      userId: "user-cfg",
+      body: { matrix: { "ROLE-12": { "M-05": { read: true, write: false, review: true, approve: true, config: false } } } },
+    });
+    expect(matrix.body.ok).toBe(true);
+    if (!matrix.body.ok) return;
+    const cell = (matrix.body.data as { "ROLE-12": { "M-05": { read: boolean; review: boolean; approve: boolean } } })["ROLE-12"]["M-05"];
+    expect(cell.review).toBe(false);
+    expect(cell.approve).toBe(false);
+    expect(cell.read).toBe(true);
+  });
 });

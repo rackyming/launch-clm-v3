@@ -1,8 +1,36 @@
-import { accessLevel, redactContract } from "@/domain/permissions";
+import { accessLevel, redactContract, type Actor } from "@/domain/permissions";
 import { opinionVisible } from "@/domain/vote";
 import { STATUS_LABEL, TIER_LABEL, type ContractStatus } from "@/domain/catalog";
+import { checkReadGate, DEFAULT_MIN_READ_MS } from "@/domain/gates";
+import type { BoardTask } from "@/domain/flow-view";
 import { loadActor, contractScope } from "./access";
 import { prisma } from "./db";
+
+const TERMINAL = ["CLOSED", "VOIDED", "WITHDRAWN", "REJECTED"];
+const OPEN_RISK = ["PENDING", "IN_PROGRESS", "ACCEPTED", "EXPOSURE_RETAINED"];
+const DECISION_STATUS = ["DECIDING", "COUNTERSIGNING", "BUSINESS_REVIEW"];
+
+type ScopedContract = {
+  id: string;
+  ownerId: string;
+  departmentId: string;
+  legalEntityId: string;
+  tasks?: { assigneeId: string }[];
+};
+
+function assigneesOf(contract: ScopedContract) {
+  return [...new Set([contract.ownerId, ...(contract.tasks?.map((task) => task.assigneeId) ?? [])])];
+}
+
+function scopeAccess(actor: Actor, contract: ScopedContract) {
+  return accessLevel(actor, {
+    id: contract.id,
+    ownerId: contract.ownerId,
+    departmentId: contract.departmentId,
+    legalEntityId: contract.legalEntityId,
+    assigneeIds: assigneesOf(contract),
+  });
+}
 
 export async function currentUser(userId: string) {
   return prisma.user.findUnique({ where: { id: userId }, include: { department: true, legalEntity: true } });
@@ -12,14 +40,59 @@ export async function listUsers() {
   return prisma.user.findMany({ orderBy: { roleCode: "asc" }, include: { department: true } });
 }
 
+const taskContractSelect = {
+  id: true,
+  name: true,
+  contractNo: true,
+  ownerId: true,
+  departmentId: true,
+  legalEntityId: true,
+  status: true,
+  currentNode: true,
+  amountTier: true,
+  approvalAmount: true,
+  originalAmount: true,
+  estimatedCap: true,
+  urgent: true,
+  simpleChannel: true,
+  aiIncomplete: true,
+  categoryL1: true,
+  categoryL2: true,
+  owner: { select: { name: true } },
+  parties: { select: { counterparty: { select: { name: true } } } },
+  risks: { select: { level: true, status: true, aiIncomplete: true } },
+  tasks: { select: { assigneeId: true } },
+} as const;
+
 export async function workbench(userId: string) {
   const actor = await loadActor(userId);
   const tasks = await prisma.approvalTask.findMany({
     where: { assigneeId: userId, status: "PENDING" },
-    include: { contract: { include: { parties: { include: { counterparty: true } }, risks: true } } },
     orderBy: { dueAt: "asc" },
+    select: {
+      id: true,
+      kind: true,
+      nodeCode: true,
+      nodeName: true,
+      status: true,
+      dueAt: true,
+      contract: { select: taskContractSelect },
+    },
   });
-  const owned = await prisma.contract.findMany({ where: { ownerId: userId, status: { notIn: ["CLOSED", "VOIDED", "WITHDRAWN", "REJECTED"] } } });
+  const visibleTasks = tasks.flatMap((task) => {
+    const contract = publicContract(actor, task.contract);
+    if (contract.access === "NONE" || !contract.name) return [];
+    const board: BoardTask = {
+      id: task.id,
+      kind: task.kind,
+      nodeCode: task.nodeCode,
+      nodeName: task.nodeName,
+      dueAt: task.dueAt?.toISOString() ?? null,
+      contract,
+    };
+    return [board];
+  });
+  const owned = await prisma.contract.findMany({ where: { ownerId: userId, status: { notIn: TERMINAL } } });
   const alerts = await prisma.monitoringAlert.findMany({ where: { status: "OPEN" }, include: { counterparty: true }, take: 6 });
   const notifications = await prisma.notificationEvent.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 8 });
   const recent = await prisma.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 6 });
@@ -27,40 +100,97 @@ export async function workbench(userId: string) {
   const cycle = done.length
     ? done.reduce((sum, task) => sum + ((task.completedAt?.getTime() ?? task.createdAt.getTime()) - task.createdAt.getTime()) / 86400000, 0) / done.length
     : 3.6;
-  const pendingIds = tasks.map((task) => task.contractId);
+  const pendingIds = visibleTasks.map((task) => task.contract.id);
   const highOpen = pendingIds.length
-    ? await prisma.riskItem.count({ where: { contractId: { in: pendingIds }, level: "HIGH", status: { in: ["PENDING", "IN_PROGRESS", "ACCEPTED", "EXPOSURE_RETAINED"] } } })
+    ? await prisma.riskItem.count({ where: { contractId: { in: pendingIds }, level: "HIGH", status: { in: OPEN_RISK } } })
     : 0;
-  const aiOpen = await prisma.riskItem.count({ where: { aiIncomplete: true, status: { in: ["PENDING", "IN_PROGRESS"] } } });
+  const portfolio = await loadScoped(actor);
+  const inTransit = portfolio.filter((contract) => !TERMINAL.includes(contract.status));
+  let inTransitAmount = 0;
+  let fullCount = 0;
+  const tierDist = { LT_100K: 0, MID_100K_500K: 0, GE_500K: 0, FRAMEWORK_ORDER: 0 };
+  const riskDist = { high: 0, mid: 0, low: 0 };
+  let highDecision = 0;
+  for (const contract of portfolio) {
+    for (const risk of contract.risks) {
+      if (risk.level === "HIGH" || risk.level === "BLOCK") riskDist.high += 1;
+      else if (risk.level === "MID") riskDist.mid += 1;
+      else if (risk.level === "LOW") riskDist.low += 1;
+    }
+  }
+  for (const contract of inTransit) {
+    if (contract.access === "FULL") {
+      fullCount += 1;
+      if (contract.approvalAmount != null) inTransitAmount += contract.approvalAmount;
+    }
+    if (contract.amountTier === "LT_100K" || contract.amountTier === "MID_100K_500K" || contract.amountTier === "GE_500K") tierDist[contract.amountTier] += 1;
+    else tierDist.FRAMEWORK_ORDER += 1;
+    if (DECISION_STATUS.includes(contract.status)) {
+      highDecision += contract.risks.filter((risk) => (risk.level === "HIGH" || risk.level === "BLOCK") && OPEN_RISK.includes(risk.status)).length;
+    }
+  }
+  const aiOpen = portfolio.reduce(
+    (sum, contract) => sum + contract.risks.filter((risk) => risk.aiIncomplete && (risk.status === "PENDING" || risk.status === "IN_PROGRESS")).length,
+    0,
+  );
+  const visibleIds = portfolio.map((contract) => contract.id);
+  const reads = visibleIds.length
+    ? await prisma.readSession.findMany({ where: { contractId: { in: visibleIds } } })
+    : [];
+  const readReady = reads.filter((session) => checkReadGate({ elapsedMs: session.elapsedMs, contextExpanded: session.contextExpanded, requiredMs: DEFAULT_MIN_READ_MS }).ok).length;
   return {
     actor,
-    tasks: tasks.map((task) => ({
-      ...serializeTask(task),
-      contract: publicContract(actor, task.contract),
-    })),
+    tasks: visibleTasks,
     metrics: {
-      pending: tasks.length,
-      earliest: tasks[0]?.dueAt?.toISOString() ?? null,
+      pending: visibleTasks.length,
+      earliest: visibleTasks[0]?.dueAt ?? null,
       highOpen,
       aiOpen,
       owned: owned.length,
-      ownedOverdue: tasks.filter((task) => task.dueAt && task.dueAt.getTime() < Date.now()).length,
+      ownedOverdue: visibleTasks.filter((task) => task.dueAt && new Date(task.dueAt).getTime() < Date.now()).length,
       reminders: alerts.length + owned.filter((c) => c.expiryDate).length,
       cycleDays: Math.round(cycle * 10) / 10,
+    },
+    cockpit: {
+      pending: visibleTasks.length,
+      inTransitAmount,
+      amountVisible: fullCount > 0,
+      inTransitCount: inTransit.length,
+      highDecision,
+      readRate: reads.length ? readReady / reads.length : null,
+      readReady,
+      readTotal: reads.length,
+      riskDist,
+      tierDist,
     },
     alerts,
     notifications,
     recent,
     classes: {
-      risk: tasks.filter((t) => t.kind === "COUNTERSIGN" || t.kind === "BUSINESS").length,
-      approval: tasks.filter((t) => t.kind === "VOTE").length,
+      risk: visibleTasks.filter((t) => t.kind === "COUNTERSIGN" || t.kind === "BUSINESS").length,
+      approval: visibleTasks.filter((t) => t.kind === "VOTE").length,
       alert: alerts.length,
     },
   };
 }
 
-function serializeTask<T extends { dueAt: Date | null; createdAt: Date; completedAt: Date | null }>(task: T) {
-  return { ...task, dueAt: task.dueAt?.toISOString() ?? null, createdAt: task.createdAt.toISOString(), completedAt: task.completedAt?.toISOString() ?? null };
+async function loadScoped(actor: Awaited<ReturnType<typeof loadActor>>) {
+  const rows = await prisma.contract.findMany({
+    orderBy: { updatedAt: "desc" },
+    select: taskContractSelect,
+  });
+  return rows.flatMap((row) => {
+    const access = scopeAccess(actor, row);
+    if (access === "NONE") return [];
+    const redacted = redactContract(access, row);
+    return [{ ...row, access, approvalAmount: redacted.approvalAmount ?? null }];
+  });
+}
+
+function tierLabelOf(amountTier: string | null) {
+  if (amountTier === "FRAMEWORK_ORDER") return "框架订单";
+  if (!amountTier) return "—";
+  return TIER_LABEL[amountTier as keyof typeof TIER_LABEL] || amountTier;
 }
 
 function publicContract(actor: Awaited<ReturnType<typeof loadActor>>, contract: {
@@ -68,7 +198,7 @@ function publicContract(actor: Awaited<ReturnType<typeof loadActor>>, contract: 
   ownerId: string;
   departmentId: string;
   legalEntityId: string;
-  bodyText: string;
+  bodyText?: string;
   approvalAmount: number | null;
   originalAmount: number | null;
   estimatedCap: number | null;
@@ -82,34 +212,31 @@ function publicContract(actor: Awaited<ReturnType<typeof loadActor>>, contract: 
   aiIncomplete: boolean;
   categoryL1: string;
   categoryL2: string;
+  owner?: { name: string } | null;
+  tasks?: { assigneeId: string }[];
   parties?: { counterparty: { name: string } }[];
   risks?: { level: string; status: string; aiIncomplete: boolean }[];
 }) {
-  const access = accessLevel(actor, {
-    id: contract.id,
-    ownerId: contract.ownerId,
-    departmentId: contract.departmentId,
-    legalEntityId: contract.legalEntityId,
-    assigneeIds: [contract.ownerId],
-  });
+  const access = scopeAccess(actor, contract);
   const redacted = redactContract(access, contract);
   return {
     id: contract.id,
-    name: access === "NONE" ? "无权限" : contract.name,
+    name: access === "NONE" ? "" : contract.name,
     contractNo: contract.contractNo,
     status: contract.status,
     statusLabel: STATUS_LABEL[contract.status as ContractStatus] || contract.status,
     currentNode: contract.currentNode,
     amountTier: contract.amountTier,
-    tierLabel: contract.amountTier === "FRAMEWORK_ORDER" ? "框架订单" : contract.amountTier ? TIER_LABEL[contract.amountTier as keyof typeof TIER_LABEL] || contract.amountTier : "—",
-    approvalAmount: redacted.approvalAmount,
+    tierLabel: tierLabelOf(contract.amountTier),
+    approvalAmount: redacted.approvalAmount ?? null,
     urgent: contract.urgent,
     simpleChannel: contract.simpleChannel,
     aiIncomplete: contract.aiIncomplete,
     categoryL1: contract.categoryL1,
     categoryL2: contract.categoryL2,
     counterparty: contract.parties?.[0]?.counterparty.name || "",
-    high: contract.risks?.filter((r) => r.level === "HIGH").length ?? 0,
+    ownerName: contract.owner?.name || "",
+    high: contract.risks?.filter((r) => r.level === "HIGH" || r.level === "BLOCK").length ?? 0,
     mid: contract.risks?.filter((r) => r.level === "MID").length ?? 0,
     low: contract.risks?.filter((r) => r.level === "LOW").length ?? 0,
     access,
@@ -194,12 +321,39 @@ export async function searchContracts(userId: string, q: string) {
     where: {
       OR: [{ name: { contains: q } }, { contractNo: { contains: q } }, { parties: { some: { counterparty: { name: { contains: q } } } } }],
     },
-    include: { parties: { include: { counterparty: true } }, risks: true },
+    select: taskContractSelect,
     take: 30,
   });
-  return rows
-    .map((row) => publicContract(actor, row))
-    .filter((row) => row.access !== "NONE");
+  return rows.flatMap((row) => {
+    const view = publicContract(actor, row);
+    return view.access === "NONE" || !view.name ? [] : [view];
+  });
+}
+
+export async function ledger(userId: string) {
+  const actor = await loadActor(userId);
+  const rows = await loadScoped(actor);
+  return rows.map((row) => {
+    const view = publicContract(actor, row);
+    return {
+      id: view.id,
+      contractNo: view.contractNo,
+      name: view.name,
+      statusLabel: view.statusLabel,
+      currentNode: view.currentNode,
+      counterparty: view.counterparty,
+      tierLabel: view.tierLabel,
+      amountTier: view.amountTier,
+      approvalAmount: view.approvalAmount,
+      access: view.access,
+      ownerName: view.ownerName,
+      high: view.high,
+      mid: view.mid,
+      low: view.low,
+      urgent: view.urgent,
+      categoryL1: view.categoryL1,
+    };
+  });
 }
 
 export async function dashboardBundle(userId: string) {

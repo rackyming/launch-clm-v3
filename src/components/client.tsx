@@ -6,7 +6,7 @@ export function RoleSwitch({ users, current }: { users: { id: string; name: stri
   return (
     <label className="flex items-center gap-2 text-sm">
       <select
-        className="field !w-auto max-w-[280px] py-1.5"
+        className="field !w-auto max-w-[min(280px,70vw)] py-1.5"
         value={current}
         onChange={async (event) => {
           await fetch("/api/v3/session/switch", {

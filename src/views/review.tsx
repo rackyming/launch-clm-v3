@@ -1,11 +1,14 @@
 import Link from "next/link";
+import { ApprovalPanel } from "@/components/approval-flow";
 import { JsonForm, PostButton, ReadGate } from "@/components/client";
+import { ModeToggle } from "@/components/mode-toggle";
 import { levelLabel, levelTone, tierTone, yuan } from "@/components/ui";
-import { contractDetail } from "@/server/queries";
+import { contractDetail, listUsers } from "@/server/queries";
+import { getUiMode } from "@/server/ui-mode";
 import { Denied } from "./initiate";
 
 export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?: string }) {
-  const detail = await contractDetail(userId, id);
+  const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
   if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
   const contract = detail.contract;
   const pkg = contract.packages.find((item) => item.assigneeId === userId) || contract.packages[0];
@@ -19,14 +22,39 @@ export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?
           <h1 className="text-lg font-semibold">{contract.name}</h1>
           <p className="text-xs text-slate-500">{contract.contractNo} · {contract.parties[0]?.counterparty.name} · {yuan(contract.approvalAmount)} · {contract.currentNode}</p>
         </div>
-        <div className="flex gap-2">
-          <span className={`tag ${tierTone(contract.amountTier)}`}>{contract.tierLabel}</span>
-          {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
-          <Link className="btn btn-ghost" href={`/m/05?id=${id}`}>审批决策</Link>
+        <div className="flex flex-col items-end gap-2">
+          <ModeToggle mode={mode} />
+          <div className="flex gap-2">
+            <span className={`tag ${tierTone(contract.amountTier)}`}>{contract.tierLabel}</span>
+            {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
+            <Link className="btn btn-ghost" href={`/m/05?id=${id}`}>审批决策</Link>
+          </div>
         </div>
       </div>
+      <ApprovalPanel
+        mode={mode}
+        currentNode={contract.currentNode}
+        tasks={contract.instances.flatMap((instance) => instance.tasks).map((task) => ({
+          nodeCode: task.nodeCode,
+          nodeName: task.nodeName,
+          status: task.status,
+          assigneeId: task.assigneeId,
+          roleCode: task.roleCode,
+          kind: task.kind,
+        }))}
+        opinions={detail.opinions.map((opinion) => ({
+          userId: opinion.userId,
+          kind: opinion.kind,
+          hidden: opinion.hidden,
+          conclusion: opinion.hidden ? "" : opinion.conclusion,
+          reason: opinion.hidden ? null : opinion.reason,
+          userName: opinion.userName,
+          userTitle: opinion.userTitle,
+        }))}
+        people={people.map((person) => ({ id: person.id, name: person.name, roleCode: person.roleCode, title: person.title }))}
+      />
       <ReadGate contractId={id} taskId={pkg?.id} initialMs={detail.session?.elapsedMs || 0} requiredMs={15000} expandedInitial={!!detail.session?.contextExpanded} />
-      <div className="grid grid-cols-[1fr_420px] gap-3">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_420px]">
         <section className="card p-4">
           <h2 className="mb-2 text-sm font-semibold">合同原文 · v{contract.versionNo}</h2>
           <div className="space-y-2">
