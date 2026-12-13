@@ -39,7 +39,10 @@ npm run build
 
 `.env` 中留空即使用本地适配器。填入地址后走真实 HTTP，超时或失败会降级，不阻断起草：
 
-- `LLM_BASE_URL` 字段抽取与审查
+- `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` / `LLM_TIMEOUT_MS`（默认 30000）字段抽取与审查。
+  - `deepseek`、`openai`、`openai-compatible`（或 `LLM_BASE_URL` 含 `deepseek.com` / 以 `/v1` 结尾）走 OpenAI 兼容的 `{BASE_URL}/chat/completions`（JSON 模式）。DeepSeek 官方：`LLM_BASE_URL=https://api.deepseek.com`、`LLM_MODEL=deepseek-chat`。
+  - `custom` 保留原 `{BASE_URL}/extract` 与 `{BASE_URL}/review` 协议。
+  - 大模型给出的 `BLOCK` 级风险会被降为 `HIGH`，硬阻断只来自确定性规则。API Key 只写入服务器 `.env`，不要提交到 Git。
 - `QICHACHA_BASE_URL` 企查查，配额在 M-25 配置
 - `DINGTALK_WEBHOOK_URL` 决策卡推送
 - `HR_SYNC_URL` 组织同步
