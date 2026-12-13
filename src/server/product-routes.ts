@@ -3,7 +3,7 @@ import { planRoute } from "@/domain/route";
 import { assertVerb, audit, loadActor } from "./access";
 import { getAclState, previewVisible, saveAclMatrixGoverned } from "./acl-admin";
 import { exportAuditLogs, auditLogDetail, queryAuditLogs } from "./audit-query";
-import { filterWorkbench, panoramaContracts, panoramaExecutive, transferTasks, workbenchBoard, type BoardQuery } from "./boards";
+import { filterWorkbench, panoramaContracts, panoramaDomains, panoramaExecutive, transferTasks, workbenchBoard, type BoardQuery } from "./boards";
 import { loadMenu } from "./menu";
 import { prisma } from "./db";
 import { rid } from "./audit";
@@ -38,6 +38,10 @@ export async function handleProduct(input: Input): Promise<unknown | undefined> 
     };
   }
   if (path === "workbench/summary" && method === "GET") return workbenchBoard(userId, q(input));
+  if (path === "workbench/role" && method === "GET") {
+    const board = await workbenchBoard(userId, q(input));
+    return board.desk;
+  }
   if (path === "workbench/tasks" && method === "GET") {
     const board = await workbenchBoard(userId, q(input));
     const items = filterWorkbench(board.items, q(input));
@@ -58,6 +62,7 @@ export async function handleProduct(input: Input): Promise<unknown | undefined> 
     return transferTasks(userId, (body.taskIds as string[]) || [], String(body.toUserId || ""), String(body.reason || ""));
   }
   if (path === "panorama/executive" && method === "GET") return panoramaExecutive(userId, q(input));
+  if (path === "panorama/domains" && method === "GET") return panoramaDomains(userId, q(input));
   if (path === "panorama/contracts" && method === "GET") return panoramaContracts(userId, q(input));
   if (path === "audit-logs" && method === "GET") return queryAuditLogs(userId, input.query || {});
   if (path === "audit-logs/export" && method === "GET") {

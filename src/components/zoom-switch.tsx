@@ -9,9 +9,9 @@ export function ZoomSwitch({ view, coarseHref, fineHref, moduleCode }: { view: "
     fetch("/api/v3/me/ui-mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ zoom: view }) }).catch(() => undefined);
   }, [moduleCode, view]);
   return (
-    <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-xs font-semibold">
-      <Link href={coarseHref} className={`rounded-md border-b-2 px-3 py-1.5 ${view === "coarse" ? "border-brand bg-[#F3F4F6] text-ink" : "border-transparent text-muted"}`}>总览（粗）</Link>
-      <Link href={fineHref} className={`rounded-md border-b-2 px-3 py-1.5 ${view === "fine" ? "border-brand bg-[#F3F4F6] text-ink" : "border-transparent text-muted"}`}>明细（细）</Link>
+    <div className="inline-flex rounded-lg border border-line bg-[var(--card)] p-0.5 text-xs font-semibold">
+      <Link href={coarseHref} className={`rounded-md border-b-2 px-3 py-1.5 ${view === "coarse" ? "border-brand bg-[var(--brand-tint)] text-ink" : "border-transparent text-muted"}`}>总览（粗）</Link>
+      <Link href={fineHref} className={`rounded-md border-b-2 px-3 py-1.5 ${view === "fine" ? "border-brand bg-[var(--brand-tint)] text-ink" : "border-transparent text-muted"}`}>明细（细）</Link>
     </div>
   );
 }

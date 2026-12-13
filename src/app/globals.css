@@ -120,6 +120,8 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] .btn-ghost:hover { background: #1c2433; }
 html[data-theme="dark"] header { background: var(--card); }
+html[data-theme="dark"] .field { background: var(--card); color: var(--ink); border-color: var(--card-line); }
+html[data-theme="dark"] thead { color: var(--muted); }
 html[data-theme="dark"] .text-slate-500,
 html[data-theme="dark"] .text-slate-600,
 html[data-theme="dark"] .text-slate-400,

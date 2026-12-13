@@ -2,10 +2,13 @@ import { createHash } from "crypto";
 import type { Prisma } from "@prisma/client";
 import { buildGeo, regionOf } from "@/domain/geo";
 import { confidenceBand, DEFAULT_STAGE_SLA, dwellDays, isOverdue, PIPELINE, round1, slaState, stageName, stageOf, type SlaState, type StageKey } from "@/domain/flow-sla";
+import { financeLooksAbnormal, isFalsePositiveFeedback, isOpenRisk, requiredFieldGap, shanghaiDay, type DomainRow } from "@/domain/six-domains";
 import { audit, cfg, loadActor } from "./access";
 import { prisma } from "./db";
 import { ApiError } from "./http";
 import { canOpenPanorama, panoramaRoleSet } from "./menu";
+import { loadRoleDesk } from "./role-desk";
+import { domainsFromFacts, factsFromRows, loadSideFacts } from "./six-domains";
 
 type Actor = Awaited<ReturnType<typeof loadActor>>;
 
@@ -58,6 +61,14 @@ export type BoardQuery = {
   dataVersion?: string;
   tab?: string;
   status?: string;
+  domain?: string;
+  fp?: string;
+  formality?: string;
+  missing?: string;
+  seal?: string;
+  band?: string;
+  day?: string;
+  lens?: string;
 };
 
 async function assertPanorama(actor: Actor) {
@@ -88,7 +99,8 @@ async function contractWhere(actor: Actor, query: BoardQuery): Promise<Prisma.Co
   }
   if (query.entityId) and.push({ legalEntityId: query.entityId });
   if (query.deptId) and.push({ departmentId: query.deptId });
-  if (query.tier) and.push({ amountTier: query.tier });
+  if (query.tier === "UNSET") and.push({ OR: [{ amountTier: null }, { amountTier: "" }] });
+  else if (query.tier) and.push({ amountTier: query.tier });
   return and.length ? { AND: and } : {};
 }
 
@@ -127,6 +139,14 @@ type Row = {
   createdAt: string;
   updatedAt: string;
   region: string;
+  midOpen: number;
+  lowOpen: number;
+  missingRequired: boolean;
+  falsePositive: boolean;
+  formalityFast: boolean;
+  formalityLowRead: boolean;
+  pendingSeal: boolean;
+  financeAbnormal: boolean;
 };
 
 async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
@@ -144,10 +164,12 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
       parties: { include: { counterparty: { select: { name: true } } } },
       tasks: { where: { status: "PENDING" }, orderBy: { createdAt: "asc" } },
       risks: { select: { id: true, level: true, status: true, ruleCode: true } },
-      fields: { select: { key: true, label: true, confidence: true, source: true, confirmed: true } },
+      fields: { select: { key: true, label: true, value: true, confidence: true, source: true, confirmed: true } },
       archives: { select: { status: true, due: true } },
       issues: { select: { status: true } },
       plans: { select: { due: true, confirmed: true, status: true } },
+      seals: { select: { id: true } },
+      finances: { select: { status: true } },
     },
   });
   const ids = contracts.map((contract) => contract.id);
@@ -160,6 +182,21 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
   ]);
   const person = new Map(people.map((user) => [user.id, user]));
   const alertSet = new Set(alerts.map((alert) => alert.contractId).filter((id): id is string => !!id));
+  const riskContract = new Map<string, string>();
+  for (const contract of contracts) {
+    for (const risk of contract.risks) riskContract.set(risk.id, contract.id);
+  }
+  const fpContracts = new Set<string>();
+  for (const contract of contracts) {
+    if (contract.risks.some((risk) => risk.status === "FALSE_POSITIVE")) fpContracts.add(contract.id);
+  }
+  for (const item of feedback) {
+    if (!isFalsePositiveFeedback(item)) continue;
+    const contractId = riskContract.get(item.riskItemId);
+    if (contractId) fpContracts.add(contractId);
+  }
+  const fastContracts = new Set(signals.filter((signal) => signal.sig02 >= 0.6).map((signal) => signal.contractId));
+  const lowReadContracts = new Set(signals.filter((signal) => signal.sig06 >= 0.6).map((signal) => signal.contractId));
   const rows: Row[] = contracts.map((contract) => {
     const stage = stageOf(contract.status);
     const stageKey = stage === "terminated" || stage === "other" ? "draft" : stage;
@@ -170,10 +207,11 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
     const dwell = dwellDays(from, now);
     const slaDays = stage === "closed" || stage === "terminated" ? 0 : sla[stageKey] || 5;
     const state = slaState(dwell, slaDays);
-    const openRisks = contract.risks.filter((risk) => !["RESOLVED", "ACCEPTED", "FALSE_POSITIVE"].includes(risk.status));
+    const openRisks = contract.risks.filter((risk) => isOpenRisk(risk.status));
     const confidences = contract.fields.map((field) => field.confidence).filter((value) => Number.isFinite(value));
     const archiveLate = (stage === "sign" && isOverdue(state) && contract.archives.length === 0) || contract.archives.some((archive) => archive.due && archive.due < ymd(now) && archive.status !== "ACCEPTED");
     const perfIssue = contract.issues.some((issue) => !["CLOSED", "DONE"].includes(issue.status)) || contract.plans.some((plan) => !plan.confirmed && plan.due && plan.due < ymd(now));
+    const financeAbnormal = perfIssue || contract.finances.some((txn) => financeLooksAbnormal(txn.status));
     return {
       contractId: contract.id,
       contractNo: contract.contractNo,
@@ -201,11 +239,19 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
       taskId: task?.id || null,
       highOpen: openRisks.filter((risk) => risk.level === "HIGH" || risk.level === "BLOCK").length,
       blocked: openRisks.filter((risk) => risk.level === "BLOCK").length,
+      midOpen: openRisks.filter((risk) => risk.level === "MID").length,
+      lowOpen: openRisks.filter((risk) => risk.level === "LOW").length,
       minConfidence: confidences.length ? Math.min(...confidences) : null,
       pending: !!task,
       archiveLate,
       perfIssue,
       partyAlert: alertSet.has(contract.id),
+      missingRequired: contract.aiIncomplete || requiredFieldGap(contract.fields, contract.categoryL1, contract.categoryL2),
+      falsePositive: fpContracts.has(contract.id),
+      formalityFast: fastContracts.has(contract.id),
+      formalityLowRead: lowReadContracts.has(contract.id),
+      pendingSeal: (contract.status === "SEALING" || contract.status === "FINAL_LOCKED") && contract.seals.length === 0,
+      financeAbnormal,
       createdAt: contract.createdAt.toISOString(),
       updatedAt: contract.updatedAt.toISOString(),
       region,
@@ -360,7 +406,59 @@ export async function panoramaExecutive(userId: string, query: BoardQuery) {
     dwell,
     longest: longest ? { contractNo: longest.contractNo, contractId: longest.contractId, days: longest.dwellDays } : null,
     geo: snap.geo,
+    domains: await domainSnapshot(actor, snap.rows, snap.fields, snap.contracts.flatMap((contract) => contract.risks.map((risk) => risk.id)), now),
   };
+}
+
+function toDomainRow(row: Row): DomainRow {
+  return {
+    contractId: row.contractId,
+    amount: row.amount,
+    amountTier: row.amountTier,
+    stage: row.stage,
+    state: row.state,
+    dwellDays: row.dwellDays,
+    createdAt: row.createdAt,
+    pending: row.pending,
+    highOpen: row.highOpen,
+    midOpen: row.midOpen,
+    lowOpen: row.lowOpen,
+    departmentId: row.departmentId,
+    departmentName: row.departmentName,
+    assigneeId: row.assigneeId,
+    assigneeName: row.assigneeName,
+    centerId: row.centerId,
+    centerName: row.centerName,
+    archiveLate: row.archiveLate,
+    partyAlert: row.partyAlert,
+    missingRequired: row.missingRequired,
+    falsePositive: row.falsePositive,
+    formalityFast: row.formalityFast,
+    formalityLowRead: row.formalityLowRead,
+    pendingSeal: row.pendingSeal,
+    financeAbnormal: row.financeAbnormal,
+    minConfidence: row.minConfidence,
+  };
+}
+
+async function domainSnapshot(actor: Actor, rows: Row[], fields: { confidence: number }[], riskIds: string[], now: Date) {
+  const centerIds = [...new Set(rows.map((row) => row.centerId).filter(Boolean))];
+  const auditAll = actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-10" || actor.roleCode === "ROLE-04" || actor.roleCode === "ROLE-06";
+  const scopeAll = actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-10";
+  const side = await loadSideFacts({
+    contractIds: rows.map((row) => row.contractId),
+    riskIds,
+    now,
+    centerIds,
+    auditAll,
+    scopeAll,
+  });
+  return domainsFromFacts(factsFromRows(rows.map(toDomainRow), fields, now, side));
+}
+
+export async function panoramaDomains(userId: string, query: BoardQuery) {
+  const data = await panoramaExecutive(userId, query);
+  return { asOf: data.asOf, dataVersion: data.dataVersion, empty: data.empty, domains: data.domains };
 }
 
 function applyDrill(rows: Row[], query: BoardQuery) {
@@ -372,11 +470,23 @@ function applyDrill(rows: Row[], query: BoardQuery) {
     if (query.assignee && row.assigneeId !== query.assignee) return false;
     if (query.deptId && row.departmentId !== query.deptId) return false;
     if (query.risk === "high" && row.highOpen < 1) return false;
+    if (query.risk === "mid" && row.midOpen < 1) return false;
+    if (query.risk === "low" && row.lowOpen < 1) return false;
     if (query.bucket === "low" && (row.minConfidence == null || confidenceBand(row.minConfidence) !== "low")) return false;
+    if (query.band === "low" && (row.minConfidence == null || confidenceBand(row.minConfidence) !== "low")) return false;
+    if (query.band === "mid" && (row.minConfidence == null || confidenceBand(row.minConfidence) !== "mid")) return false;
+    if (query.band === "high" && (row.minConfidence == null || confidenceBand(row.minConfidence) !== "high")) return false;
     if (query.backlog === "1" && !row.pending) return false;
     if (query.health === "seal" && !row.archiveLate) return false;
     if (query.health === "perf" && !row.perfIssue) return false;
+    if (query.health === "finance" && !row.financeAbnormal) return false;
     if (query.health === "party" && !row.partyAlert) return false;
+    if (query.fp === "1" && !row.falsePositive) return false;
+    if (query.formality === "fast" && !row.formalityFast) return false;
+    if (query.formality === "read" && !row.formalityLowRead) return false;
+    if (query.missing === "1" && !row.missingRequired) return false;
+    if (query.seal === "pending" && !row.pendingSeal) return false;
+    if (query.day && shanghaiDay(new Date(row.createdAt)) !== query.day) return false;
     if (query.region && row.region !== query.region) return false;
     if (query.q) {
       const text = `${row.name} ${row.contractNo} ${row.counterparty} ${row.assigneeName}`.toLowerCase();
@@ -545,7 +655,6 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       region: "unassigned",
     });
   }
-  const dataVersion = sha(items.map((item) => `${item.taskId}:${item.status}:${item.dwellDays}`).join("|"));
   const by = (tab: WorkItem["tab"]) => items.filter((item) => item.tab === tab);
   const todo = by("todo");
   const riskDist = {
@@ -561,6 +670,14 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
   };
   const doneWeek = by("done").filter((item) => item.dwellDays <= 7);
   const onTime = by("done").filter((item) => item.sla.state === "normal" || item.sla.state === "warn");
+  const roles = await panoramaRoleSet();
+  const desk = await loadRoleDesk(actor, {
+    items,
+    slaRate: by("done").length ? round1((onTime.length / by("done").length) * 100) : null,
+    panorama: canOpenPanorama(actor.roleCode, actor.accountKind, roles),
+    now,
+  });
+  const dataVersion = sha(items.map((item) => `${item.taskId}:${item.status}:${item.dwellDays}`).join("|") + `|${desk.rows.map((row) => row.id).join(",")}`);
   const urgent = todo.filter((item) => isOverdue(item.sla.state) || item.sla.state === "warn");
   const priority = [...todo].sort((a, b) => {
     const rank = (item: WorkItem) => (item.sla.state === "severe" || item.sla.state === "overdue" ? 0 : item.sla.state === "warn" ? 1 : item.risk === "HIGH" ? 2 : 3);
@@ -633,6 +750,7 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       degraded: governance?.degraded || 0,
     } : null,
     items,
+    desk,
     geo: buildGeo([...new Map(tasks.map((task) => [task.contract.id, {
       createdAt: task.contract.createdAt,
       region: regionOf([task.contract.center?.name, task.contract.center?.code, task.contract.legalEntity.name, task.contract.department.name].filter(Boolean).join(" ")),
