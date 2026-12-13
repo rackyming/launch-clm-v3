@@ -1,0 +1,676 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model LegalEntity {
+  id        String     @id
+  name      String
+  code      String     @unique
+  uscc      String
+  users     User[]
+  contracts Contract[]
+}
+
+model Department {
+  id            String     @id
+  name          String
+  legalEntityId String
+  users         User[]
+  contracts     Contract[]
+}
+
+model User {
+  id             String    @id
+  name           String
+  roleCode       String
+  title          String
+  departmentId   String
+  department     Department @relation(fields: [departmentId], references: [id])
+  legalEntityId  String
+  legalEntity    LegalEntity @relation(fields: [legalEntityId], references: [id])
+  email          String
+  active         Boolean   @default(true)
+  bodyGrantUntil DateTime?
+  owned          Contract[] @relation("Owner")
+}
+
+model Counterparty {
+  id          String            @id
+  name        String
+  uscc        String            @unique
+  keyCustomer Boolean           @default(false)
+  status      String            @default("存续")
+  legalPerson String?
+  address     String?
+  monitored   Boolean           @default(false)
+  parties     ContractParty[]
+  snapshots   CreditSnapshot[]
+  alerts      MonitoringAlert[]
+}
+
+model Contract {
+  id               String   @id
+  contractNo       String   @unique
+  name             String
+  legalEntityId    String
+  legalEntity      LegalEntity @relation(fields: [legalEntityId], references: [id])
+  departmentId     String
+  department       Department @relation(fields: [departmentId], references: [id])
+  ownerId          String
+  owner            User     @relation("Owner", fields: [ownerId], references: [id])
+  categoryL1       String
+  categoryL2       String
+  relationType     String
+  parentContractId String?
+  pricingMode      String
+  currency         String   @default("CNY")
+  originalAmount   Float?
+  estimatedCap     Float?
+  approvalAmount   Float?
+  amountTier       String?
+  amountBasis      String?
+  fxRate           Float?
+  cumulativeAmount Float?
+  taxHardware      Float?
+  taxService       Float?
+  prepayRatio      Float?
+  retentionRatio   Float?
+  paymentDays      Int?
+  warrantyMonths   Int?
+  isKeyCustomer    Boolean  @default(false)
+  simpleChannel    Boolean  @default(false)
+  urgent           Boolean  @default(false)
+  urgentReason     String?
+  status           String   @default("DRAFT")
+  currentNode      String?
+  businessLine     String
+  background       String
+  bodyText         String
+  upperAmountText  String?
+  effectiveDate    String?
+  expiryDate       String?
+  signedDate       String?
+  disputeClause    String?
+  warrantyLabel    String?
+  roundNo          Int      @default(1)
+  versionNo        Int      @default(1)
+  aiIncomplete     Boolean  @default(false)
+  routeJson        String   @default("{}")
+  k1Json           String   @default("{}")
+  finalCode        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  parties          ContractParty[]
+  fields           ContractField[]
+  clauses          Clause[]
+  risks            RiskItem[]
+  packages         RiskPackage[]
+  instances        ApprovalInstance[]
+  tasks            ApprovalTask[]
+  exports          CleanExport[]
+  returns          CounterpartyReturn[]
+  diffs            DiffItem[]
+  locks            FinalLock[]
+  amountChecks     AmountCheck[]
+  printBatches     PrintBatch[]
+  seals            SealRecord[]
+  scans            ScanCheck[]
+  archives         ArchiveRecord[]
+  plans            PerformancePlan[]
+  finances         FinanceTxn[]
+  invoices         Invoice[]
+  relationsOut     ContractRelation[] @relation("RelFrom")
+  relationsIn      ContractRelation[] @relation("RelTo")
+  issues           PerformanceIssue[]
+  reports          RiskReport[]
+  cards            DingtalkCard[]
+  readSessions     ReadSession[]
+  signals          FormalitySignal[]
+}
+
+model ContractParty {
+  id             String       @id
+  contractId     String
+  contract       Contract     @relation(fields: [contractId], references: [id])
+  counterpartyId String
+  counterparty   Counterparty @relation(fields: [counterpartyId], references: [id])
+  roleName       String
+}
+
+model ContractField {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  seq        Int
+  key        String
+  label      String
+  value      String
+  confidence Float
+  confirmed  Boolean  @default(false)
+  source     String
+}
+
+model Clause {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  no         String
+  title      String
+  text       String
+  highlight  String?
+}
+
+model ApprovalInstance {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  roundNo    Int
+  status     String
+  summary    String?
+  routeJson  String
+  tasks      ApprovalTask[]
+  opinions   ApprovalOpinion[]
+}
+
+model ApprovalTask {
+  id          String   @id
+  instanceId  String
+  instance    ApprovalInstance @relation(fields: [instanceId], references: [id])
+  contractId  String
+  contract    Contract @relation(fields: [contractId], references: [id])
+  nodeCode    String
+  nodeName    String
+  assigneeId  String
+  roleCode    String
+  status      String
+  kind        String
+  dueAt       DateTime?
+  isChair     Boolean  @default(false)
+  recused     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+}
+
+model ApprovalOpinion {
+  id          String   @id
+  instanceId  String
+  instance    ApprovalInstance @relation(fields: [instanceId], references: [id])
+  taskId      String
+  userId      String
+  userName    String
+  userTitle   String
+  conclusion  String
+  reason      String?
+  kind        String
+  createdAt   DateTime @default(now())
+}
+
+model RiskPackage {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  assigneeId String
+  nodeCode   String
+  status     String
+  items      RiskItem[]
+  nonHits    NonHitItem[]
+}
+
+model RiskItem {
+  id            String      @id
+  contractId    String
+  contract      Contract    @relation(fields: [contractId], references: [id])
+  packageId     String?
+  package       RiskPackage? @relation(fields: [packageId], references: [id])
+  ruleCode      String
+  title         String
+  level         String
+  status        String
+  dimension     String
+  clauseRef     String?
+  detail        String
+  suggestion    String?
+  confidence    Float?
+  aiIncomplete  Boolean     @default(false)
+  action        String?
+  reason        String?
+  disposeBy     String?
+  feedback      String?
+  feedbackNote  String?
+}
+
+model NonHitItem {
+  id        String      @id
+  packageId String
+  package   RiskPackage @relation(fields: [packageId], references: [id])
+  ruleCode  String
+  title     String
+  read      Boolean     @default(false)
+}
+
+model DispositionLog {
+  id         String   @id
+  riskItemId String
+  action     String
+  reason     String
+  userId     String
+  createdAt  DateTime @default(now())
+}
+
+model ReadSession {
+  id              String   @id
+  contractId      String
+  contract        Contract @relation(fields: [contractId], references: [id])
+  userId          String
+  taskId          String?
+  elapsedMs       Int      @default(0)
+  contextExpanded Boolean  @default(false)
+  h5Pulls         Int      @default(0)
+  updatedAt       DateTime @updatedAt
+}
+
+model AiFeedback {
+  id         String   @id
+  riskItemId String
+  userId     String
+  type       String
+  rewrite    String?
+  fpReason   String?
+  createdAt  DateTime @default(now())
+}
+
+model RuleDef {
+  id          String  @id
+  code        String  @unique
+  dimension   String
+  question    String
+  action      String
+  execType    String
+  node        String
+  ownerRole   String
+  partnerRole String?
+  degrade     String
+  enabled     Boolean @default(true)
+  status      String  @default("PUBLISHED")
+  version     Int     @default(1)
+  dsl         String
+  basis       String?
+  submittedBy String?
+  reviewedBy  String?
+}
+
+model RuleCandidate {
+  id       String @id
+  title    String
+  cluster  String
+  support  Int
+  status   String
+  source   String
+  note     String?
+}
+
+model RuleBacktest {
+  id         String   @id
+  ruleCode   String
+  sampleSize Int
+  precision  Float
+  recall     Float
+  fp         Int
+  fn         Int
+  conclusion String
+  createdAt  DateTime @default(now())
+}
+
+model MatrixBinding {
+  id         String @id
+  categoryL2 String
+  rolesJson  String
+  version    Int    @default(1)
+  status     String @default("PUBLISHED")
+}
+
+model RouteConfig {
+  id        String @id
+  line      String
+  tier      String
+  nodesJson String
+  version   Int    @default(1)
+  status    String @default("PUBLISHED")
+}
+
+model FormalitySignal {
+  id         String   @id
+  userId     String
+  userName   String
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  sig01      Float
+  sig02      Float
+  sig03      Float
+  sig04      Float
+  sig05      Float
+  sig06      Float
+  indexScore Float
+  note       String?
+  createdAt  DateTime @default(now())
+}
+
+model CleanExport {
+  id          String   @id
+  contractId  String
+  contract    Contract @relation(fields: [contractId], references: [id])
+  versionNo   Int
+  initiatorId String
+  reviewerId  String?
+  status      String
+  checklistJson String
+  fileName    String
+  bodyText    String
+  hash        String?
+  createdAt   DateTime @default(now())
+}
+
+model CounterpartyReturn {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  exportId   String?
+  fileName   String
+  receivedAt String
+  sourceNote String?
+  status     String
+}
+
+model DiffItem {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  returnId   String?
+  clauseNo   String
+  changeType String
+  ourText    String
+  theirText  String
+  riskLevel  String
+  aiComment  String?
+  status     String
+  reason     String?
+}
+
+model FinalLock {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  code       String
+  hash       String
+  versionNo  Int
+  lockedBy   String
+  valid      Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model AmountCheck {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  upper      String
+  lower      Float
+  linesSum   Float
+  consistent Boolean
+  note       String?
+}
+
+model PrintBatch {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  pages      Int
+  copies     Int
+  status     String
+  pagesJson  String
+}
+
+model SealRecord {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  sealedBy   String
+  copies     Int
+  pages      Int
+  note       String?
+  createdAt  DateTime @default(now())
+}
+
+model ScanCheck {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  pageNo     Int
+  result     String
+  note       String?
+  qrCode     String?
+}
+
+model ArchiveRecord {
+  id          String   @id
+  contractId  String
+  contract    Contract @relation(fields: [contractId], references: [id])
+  location    String?
+  originals   Int      @default(0)
+  financeCopy Boolean  @default(false)
+  status      String
+  due         String?
+}
+
+model BorrowRecord {
+  id         String @id
+  contractId String
+  userId     String
+  purpose    String
+  until      String
+  status     String
+}
+
+model PerformancePlan {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  title      String
+  due        String
+  amount     Float?
+  status     String
+  kind       String
+  confirmed  Boolean  @default(false)
+}
+
+model AcceptanceRecord {
+  id         String @id
+  contractId String
+  title      String
+  result     String
+  date       String
+}
+
+model FinanceTxn {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  direction  String
+  amount     Float
+  voucherNo  String?
+  status     String
+  date       String
+}
+
+model Invoice {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  amount     Float
+  taxRate    Float
+  no         String
+  status     String
+}
+
+model ContractRelation {
+  id     String   @id
+  fromId String
+  from   Contract @relation("RelFrom", fields: [fromId], references: [id])
+  toId   String
+  to     Contract @relation("RelTo", fields: [toId], references: [id])
+  type   String
+  note   String?
+}
+
+model PerformanceIssue {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  title      String
+  status     String
+  ownerId    String?
+  detail     String
+}
+
+model RiskReport {
+  id         String   @id
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id])
+  facts      String
+  status     String
+  reporterId String
+  createdAt  DateTime @default(now())
+}
+
+model CreditSnapshot {
+  id             String       @id
+  counterpartyId String
+  counterparty   Counterparty @relation(fields: [counterpartyId], references: [id])
+  contractId     String?
+  status         String
+  dishonest      Int          @default(0)
+  abnormal       Int          @default(0)
+  lawsuits       Int          @default(0)
+  penalty        Int          @default(0)
+  highRisk       Boolean      @default(false)
+  summary        String
+  source         String       @default("MOCK")
+  createdAt      DateTime     @default(now())
+}
+
+model MonitoringAlert {
+  id             String       @id
+  counterpartyId String
+  counterparty   Counterparty @relation(fields: [counterpartyId], references: [id])
+  contractId     String?
+  level          String
+  title          String
+  status         String
+  reason         String?
+  createdAt      DateTime     @default(now())
+}
+
+model ImportBatch {
+  id        String       @id
+  name      String
+  status    String
+  createdBy String
+  note      String?
+  items     ImportItem[]
+  createdAt DateTime     @default(now())
+}
+
+model ImportItem {
+  id            String      @id
+  batchId       String
+  batch         ImportBatch @relation(fields: [batchId], references: [id])
+  fileName      String
+  name          String
+  counterparty  String
+  amount        Float?
+  status        String
+  baseline      Boolean     @default(false)
+  duplicateOf   String?
+  extractedJson String
+  contractId    String?
+}
+
+model Handover {
+  id          String   @id
+  fromId      String
+  toId        String
+  contractIds String
+  status      String
+  reason      String?
+  createdAt   DateTime @default(now())
+}
+
+model Delegation {
+  id     String @id
+  fromId String
+  toId   String
+  scope  String
+  until  String
+  status String
+}
+
+model AuditEvent {
+  id         String   @id
+  actorId    String
+  action     String
+  objectType String
+  objectId   String
+  detail     String
+  createdAt  DateTime @default(now())
+}
+
+model NotificationEvent {
+  id        String   @id
+  userId    String
+  title     String
+  body      String
+  channel   String
+  status    String
+  createdAt DateTime @default(now())
+}
+
+model DingtalkCard {
+  id          String   @id
+  contractId  String
+  contract    Contract @relation(fields: [contractId], references: [id])
+  userId      String
+  taskId      String
+  status      String
+  payloadJson String
+  createdAt   DateTime @default(now())
+}
+
+model IntegrationConfig {
+  id    String @id
+  key   String @unique
+  value String
+}
+
+model WhitelistField {
+  id       String @id
+  fieldKey String
+  label    String
+}
+
+model IdempotencyKey {
+  id        String   @id
+  path      String
+  response  String
+  createdAt DateTime @default(now())
+}
+
+model OrgSyncLog {
+  id        String   @id
+  source    String
+  summary   String
+  createdAt DateTime @default(now())
+}
