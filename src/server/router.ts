@@ -65,7 +65,9 @@ import {
   revokeCenterAccess,
   setCenterUserStatus,
 } from "./center-admin";
+import { createManagedCenter, listCentersForAdmin, removeManagedCenter, updateManagedCenter } from "./center-catalog";
 import { runWithCenter, type AccessMode } from "./request-context";
+import { getSystemConfigForAdmin, isMultiCenterEnabled, setSystemConfig, ensureDefaultCenter } from "./system-config";
 
 type ApiInput = {
   method: string;
@@ -78,18 +80,31 @@ type ApiInput = {
   sessionToken?: string | null;
 };
 
+function asBool(value: unknown) {
+  if (typeof value === "boolean") return value;
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  return undefined;
+}
+
 export async function handleApi(input: ApiInput) {
   const bag: { cookie?: CookieDirective } = {};
-  const centerId = input.centerId || null;
+  const multiCenter = await isMultiCenterEnabled();
+  let centerId = input.centerId || null;
+  if (!multiCenter) {
+    const home = await ensureDefaultCenter();
+    centerId = home.id;
+  }
+  const scope = { multiCenter, centerId };
   try {
     const data = await runWithCenter(
       {
         centerId,
-        enforce: Boolean(centerId),
-        accessMode: input.accessMode || "MEMBER",
+        enforce: multiCenter && Boolean(centerId),
+        accessMode: multiCenter ? input.accessMode || "MEMBER" : "MEMBER",
         userId: input.userId,
       },
-      () => dispatch(input, bag),
+      () => dispatch(input, bag, scope),
     );
     return { status: 200, body: { ok: true as const, data }, cookie: bag.cookie };
   } catch (error) {
@@ -97,17 +112,17 @@ export async function handleApi(input: ApiInput) {
   }
 }
 
-function requireCenter(input: ApiInput) {
-  if (!input.centerId) throw new ApiError("ERR-SCOPE-001", 400, "未绑定中心");
-  return input.centerId;
-}
-
-async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }) {
+async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scope: { multiCenter: boolean; centerId: string | null }) {
   const path = input.path.replace(/^\/api\/v3/, "").replace(/^\//, "");
   const body = input.body || {};
   const { userId } = input;
+  const requireCenter = () => {
+    const id = scope.multiCenter ? input.centerId : scope.centerId;
+    if (!id) throw new ApiError("ERR-SCOPE-001", 400, "未绑定中心");
+    return id;
+  };
   const mutating = input.method !== "GET" && input.method !== "HEAD";
-  if (mutating && input.accessMode === "READ" && !path.startsWith("auth/")) {
+  if (scope.multiCenter && mutating && input.accessMode === "READ" && !path.startsWith("auth/")) {
     await audit(userId || "anonymous", "CENTER_READ_ONLY", "center", input.centerId || "none", path);
     throw new ApiError("ERR-SCOPE-001", 403, "跨中心授权仅可查看");
   }
@@ -158,9 +173,9 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }) {
       centers: await listEnterableCenters(session.userId),
     };
   }
-  if (path === "admin/center/users" && input.method === "GET") return { users: await listCenterMembers(requireCenter(input), false) };
+  if (path === "admin/center/users" && input.method === "GET") return { users: await listCenterMembers(requireCenter(), false) };
   if (path === "admin/center/users" && input.method === "POST") {
-    return createCenterUser(userId, requireCenter(input), {
+    return createCenterUser(userId, requireCenter(), {
       name: String(body.name || ""),
       email: String(body.email || ""),
       roleCode: String(body.roleCode || ""),
@@ -169,24 +184,52 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }) {
       password: String(body.password || ""),
     });
   }
-  if (path === "admin/center/users/role" && input.method === "POST") return assignCenterRole(userId, requireCenter(input), String(body.userId || ""), String(body.roleCode || ""));
+  if (path === "admin/center/users/role" && input.method === "POST") return assignCenterRole(userId, requireCenter(), String(body.userId || ""), String(body.roleCode || ""));
   if (path === "admin/center/users/status" && input.method === "POST") {
     const active = body.active === true || body.active === "true";
-    return setCenterUserStatus(userId, requireCenter(input), String(body.userId || ""), active);
+    return setCenterUserStatus(userId, requireCenter(), String(body.userId || ""), active);
   }
   if (path === "admin/center/users/password" && input.method === "POST") {
-    return resetCenterUserPassword(userId, requireCenter(input), String(body.userId || ""), String(body.password || ""));
+    return resetCenterUserPassword(userId, requireCenter(), String(body.userId || ""), String(body.password || ""));
   }
-  if (path === "admin/center/access" && input.method === "GET") return { grants: await listCenterGrants(requireCenter(input)) };
+  if (path === "admin/center/access" && input.method === "GET") return { grants: await listCenterGrants(requireCenter()) };
   if (path === "admin/center/access" && input.method === "POST") {
-    return grantCenterAccess(userId, requireCenter(input), {
+    return grantCenterAccess(userId, requireCenter(), {
       email: String(body.email || ""),
       scope: String(body.scope || "READ"),
       expiresAt: body.expiresAt ? String(body.expiresAt) : undefined,
       reason: body.reason ? String(body.reason) : undefined,
     });
   }
-  if (path === "admin/center/access/revoke" && input.method === "POST") return revokeCenterAccess(userId, requireCenter(input), String(body.accessId || ""));
+  if (path === "admin/center/access/revoke" && input.method === "POST") return revokeCenterAccess(userId, requireCenter(), String(body.accessId || ""));
+  if (path === "admin/system-config" && input.method === "GET") return getSystemConfigForAdmin(userId);
+  if (path === "admin/system-config" && input.method === "POST") {
+    return setSystemConfig(userId, {
+      multiCenterEnabled: asBool(body.multiCenterEnabled),
+      defaultCenterCode: body.defaultCenterCode ? String(body.defaultCenterCode) : undefined,
+    });
+  }
+  if (path === "admin/centers" && input.method === "GET") return { centers: await listCentersForAdmin(userId) };
+  if (path === "admin/centers" && input.method === "POST") {
+    return createManagedCenter(userId, {
+      code: String(body.code || ""),
+      name: String(body.name || ""),
+      brandTitle: body.brandTitle ? String(body.brandTitle) : undefined,
+      brandSubtitle: body.brandSubtitle ? String(body.brandSubtitle) : undefined,
+      active: asBool(body.active),
+    });
+  }
+  if (path === "admin/centers/update" && input.method === "POST") {
+    return updateManagedCenter(userId, {
+      centerId: String(body.centerId || ""),
+      code: body.code !== undefined ? String(body.code) : undefined,
+      name: body.name !== undefined ? String(body.name) : undefined,
+      brandTitle: body.brandTitle !== undefined ? String(body.brandTitle) : undefined,
+      brandSubtitle: body.brandSubtitle !== undefined ? String(body.brandSubtitle) : undefined,
+      active: asBool(body.active),
+    });
+  }
+  if (path === "admin/centers/delete" && input.method === "POST") return removeManagedCenter(userId, String(body.centerId || ""));
   if (path === "me") return loadActor(userId);
   if (input.method === "GET" && path.startsWith("contracts/") && path !== "contracts/search" && path.split("/").length === 2) {
     const detail = await contractDetail(userId, path.split("/")[1]);

@@ -80,6 +80,14 @@ beforeAll(async () => {
   await prisma.centerUserAccess.create({
     data: { id: "acc-chen", userId: "user-chen", centerId: "center-south", scope: "READ", grantedBy: "user-super", active: true },
   });
+  delete process.env.MULTI_CENTER_ENABLED;
+  delete process.env.DEFAULT_CENTER_CODE;
+  await prisma.systemConfig.createMany({
+    data: [
+      { key: "multi_center_enabled", value: "true" },
+      { key: "default_center_code", value: "hq" },
+    ],
+  });
   await prisma.contract.createMany({
     data: [
       {

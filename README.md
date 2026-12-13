@@ -12,7 +12,13 @@ npm run dev
 
 浏览器打开 [http://localhost:3000](http://localhost:3000)。
 
-默认 `AUTH_MODE=production`（或留空）走多中心密码登录：`/login` 选择中心，或直接打开 `/c/hq/login`、`/c/south/login`、`/c/overseas/login`。种子账号密码是 `Demo#Center2026`，例如总部李卫东 `liwd@launch.com`、华南经办 `south.wang@launch.com`、集团法务 `chenj@launch.com`（可只读进入华南和海外）。
+默认 `AUTH_MODE=production`（或留空）走密码登录。`multi_center_enabled` 未配置时为 `false`：`/login` 只有邮箱、密码和登录按钮，`/c/{code}/login` 会回到 `/login`，不显示中心下拉或独立入口。在 M-21 由超级管理员或 ROLE-11 打开开关后，登录页改为列出数据库里已启用的中心，并恢复 `/c/{code}/login` 与跨中心隔离。环境变量 `MULTI_CENTER_ENABLED`、`DEFAULT_CENTER_CODE` 可以覆盖库中的值。
+
+种子账号密码是 `Demo#Center2026`，例如李卫东 `liwd@launch.com`。默认种子只建一个 `default` 中心。需要演示多中心夹具时：
+
+```bash
+SEED_MULTI_CENTER=1 npm run db:seed
+```
 
 本地沿用原来的免密切换时：
 

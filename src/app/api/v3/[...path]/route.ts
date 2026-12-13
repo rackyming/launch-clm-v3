@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { authMode, sessionCookieBase, switchCenterDemo } from "@/server/auth";
 import { handleApi } from "@/server/router";
+import { ensureDefaultCenter, isMultiCenterEnabled } from "@/server/system-config";
 
 const PUBLIC = new Set(["health", "auth/login", "auth/centers"]);
 
@@ -50,6 +51,7 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
   let centerId: string | null = null;
   let accessMode: "MEMBER" | "READ" | "SWITCH" = "MEMBER";
   const token = jar.get("yz_session")?.value || null;
+  const multiCenter = await isMultiCenterEnabled();
 
   if (mode === "demo") {
     userId = jar.get("yz_user")?.value || "user-li";
@@ -72,6 +74,12 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
     }
   } else if (!isPublic(joined)) {
     return NextResponse.json({ ok: false, error: { code: "ERR-AUTH-003", message: "未登录" } }, { status: 401 });
+  }
+
+  if (!multiCenter && !isPublic(joined)) {
+    const home = await ensureDefaultCenter();
+    centerId = home.id;
+    accessMode = "MEMBER";
   }
 
   const result = await handleApi({

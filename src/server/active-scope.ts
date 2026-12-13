@@ -1,12 +1,17 @@
 import { authMode, resolveSession } from "./auth";
 import { contractWhereForCenter } from "./center-scope";
 import { CLOSED_SCOPE, NO_CENTER, OPEN_SCOPE, peekCenter, type CenterScopeState } from "./request-context";
+import { ensureDefaultCenter, isMultiCenterEnabled } from "./system-config";
 
 export async function activeCenterScope(): Promise<CenterScopeState> {
   const peeked = peekCenter();
   if (peeked) return peeked;
   if (process.env.NODE_ENV === "test") return OPEN_SCOPE;
   try {
+    if (!(await isMultiCenterEnabled())) {
+      const center = await ensureDefaultCenter();
+      return { centerId: center.id, enforce: false, accessMode: "MEMBER" };
+    }
     const { cookies } = await import("next/headers");
     const jar = await cookies();
     if (authMode() === "demo") {

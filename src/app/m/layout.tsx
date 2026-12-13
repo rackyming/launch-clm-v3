@@ -16,7 +16,8 @@ export default async function ModuleLayout({ children }: { children: React.React
       user={user}
       users={users.map((item) => ({ id: item.id, name: item.name, roleCode: item.roleCode, title: item.title }))}
       center={auth.center ? { code: auth.center.code, name: auth.center.name, brandTitle: auth.center.brandTitle, brandSubtitle: auth.center.brandSubtitle } : null}
-      centers={auth.centers.map((item) => ({ code: item.code, name: item.name }))}
+      centers={auth.multiCenter ? auth.centers.map((item) => ({ code: item.code, name: item.name })) : []}
+      multiCenter={auth.multiCenter}
     >
       {children}
     </Shell>

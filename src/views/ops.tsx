@@ -348,7 +348,7 @@ export async function Org({ userId }: { userId: string }) {
         <div>
           <div className="text-xs font-semibold text-action">M-21 组织权限</div>
           <h1 className="text-lg font-semibold">角色与权限配置</h1>
-          <p className="text-sm text-slate-500">法人 × 角色 × 参与关系，并按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。ROLE-11 / ROLE-12 不能产生业务审批结论。</p>
+          <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。多中心登录默认关闭；开启后按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。ROLE-11 / ROLE-12 不能产生业务审批结论。</p>
         </div>
         <ModeToggle mode={mode} />
       </div>

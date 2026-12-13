@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { audit, rid } from "./audit";
-import { accessModeOf, publicCenter, publicUser, userCanEnterCenter } from "./center-scope";
+import { accessModeOf, publicCenter, publicUser, userCanEnterCenter, type CenterEntry } from "./center-scope";
 import { prisma } from "./db";
 import { ApiError } from "./http";
 import { DUMMY_HASH, DUMMY_SALT, LOCK_MS, MAX_LOGIN_FAILURES, SESSION_TTL_MS, hashPassword, verifyPassword } from "./password";
+import { ensureDefaultCenter, isMultiCenterEnabled } from "./system-config";
 
 export type CookieDirective = { op: "set"; name: string; value: string; maxAge: number } | { op: "clear"; name: string };
 
@@ -36,8 +37,11 @@ async function registerFailure(user: { id: string; failedLoginCount: number; loc
   });
 }
 
-export async function loginWithPassword(input: { account: string; password: string; centerCode: string }) {
-  const center = await prisma.center.findUnique({ where: { code: input.centerCode.trim().toLowerCase() } });
+export async function loginWithPassword(input: { account: string; password: string; centerCode?: string }) {
+  const multi = await isMultiCenterEnabled();
+  const center = multi
+    ? await prisma.center.findUnique({ where: { code: (input.centerCode || "").trim().toLowerCase() } })
+    : await ensureDefaultCenter();
   if (!center?.active) throw new ApiError("ERR-SCOPE-001", 403, "中心不存在或已停用");
   const user = await prisma.user.findUnique({ where: { email: normalizeAccount(input.account) } });
   if (user?.active && user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
@@ -52,10 +56,13 @@ export async function loginWithPassword(input: { account: string; password: stri
     await audit(user?.id || "anonymous", "LOGIN_FAILED", "center", center.id, "ERR-AUTH-003");
     throw new ApiError("ERR-AUTH-003", 401, "账号或密码错误");
   }
-  const entry = await userCanEnterCenter(user.id, center.id);
-  if (!entry) {
-    await audit(user.id, "LOGIN_DENIED_CENTER", "center", center.id, "ERR-SCOPE-001");
-    throw new ApiError("ERR-SCOPE-001", 403, "无权登录该中心");
+  let entry: CenterEntry | null = null;
+  if (multi) {
+    entry = await userCanEnterCenter(user.id, center.id);
+    if (!entry) {
+      await audit(user.id, "LOGIN_DENIED_CENTER", "center", center.id, "ERR-SCOPE-001");
+      throw new ApiError("ERR-SCOPE-001", 403, "无权登录该中心");
+    }
   }
   await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
   const token = randomBytes(32).toString("hex");
@@ -74,7 +81,7 @@ export async function loginWithPassword(input: { account: string; password: stri
   return {
     token,
     expiresAt,
-    accessMode: accessModeOf(entry),
+    accessMode: entry ? accessModeOf(entry) : "MEMBER",
     user: publicUser(user),
     center: publicCenter(center),
   };
@@ -88,6 +95,22 @@ export async function resolveSession(token: string | null | undefined) {
   });
   if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) return null;
   if (!session.user.active || session.user.tokenVersion !== session.tokenVersion) return null;
+  if (!(await isMultiCenterEnabled())) {
+    const home = await ensureDefaultCenter();
+    if (!home.active) return null;
+    if (session.centerId !== home.id) {
+      await prisma.session.update({ where: { id: session.id }, data: { centerId: home.id } });
+    }
+    return {
+      sessionId: session.id,
+      userId: session.userId,
+      centerId: home.id,
+      accessMode: "MEMBER" as const,
+      expiresAt: session.expiresAt,
+      user: session.user,
+      center: home,
+    };
+  }
   if (!session.center.active) return null;
   const entry = await userCanEnterCenter(session.userId, session.centerId);
   if (!entry) return null;
@@ -112,6 +135,10 @@ export async function logoutSession(token: string | null | undefined) {
 export async function switchCenter(token: string, centerCode: string) {
   const current = await resolveSession(token);
   if (!current) throw new ApiError("ERR-AUTH-007", 401, "会话无效或已过期");
+  if (!(await isMultiCenterEnabled())) {
+    const home = await ensureDefaultCenter();
+    return { center: publicCenter(home), accessMode: "MEMBER" as const };
+  }
   const center = await prisma.center.findUnique({ where: { code: centerCode.trim().toLowerCase() } });
   if (!center?.active) throw new ApiError("ERR-SCOPE-001", 403, "中心不存在或已停用");
   const entry = await userCanEnterCenter(current.userId, center.id);
@@ -125,6 +152,10 @@ export async function switchCenter(token: string, centerCode: string) {
 }
 
 export async function switchCenterDemo(userId: string, centerCode: string) {
+  if (!(await isMultiCenterEnabled())) {
+    const home = await ensureDefaultCenter();
+    return { center: publicCenter(home), accessMode: "MEMBER" as const };
+  }
   const center = await prisma.center.findUnique({ where: { code: centerCode.trim().toLowerCase() } });
   if (!center?.active) throw new ApiError("ERR-SCOPE-001", 403, "中心不存在或已停用");
   const entry = await userCanEnterCenter(userId, center.id);
@@ -151,6 +182,10 @@ export async function changePassword(userId: string, oldPassword: string, newPas
 }
 
 export async function listEnterableCenters(userId: string) {
+  if (!(await isMultiCenterEnabled())) {
+    const home = await ensureDefaultCenter();
+    return [{ ...publicCenter(home), accessMode: "MEMBER" as const }];
+  }
   const centers = await prisma.center.findMany({ where: { active: true }, orderBy: { code: "asc" } });
   const allowed = [];
   for (const center of centers) {
@@ -162,12 +197,22 @@ export async function listEnterableCenters(userId: string) {
 }
 
 export async function listPublicCenters() {
+  if (!(await isMultiCenterEnabled())) return [];
+  await ensureDefaultCenter();
   const centers = await prisma.center.findMany({ where: { active: true }, orderBy: { code: "asc" } });
   return centers.map(publicCenter);
 }
 
 export async function publicCenterByCode(code: string) {
+  if (!(await isMultiCenterEnabled())) return null;
   const center = await prisma.center.findUnique({ where: { code: code.trim().toLowerCase() } });
   if (!center?.active) return null;
   return publicCenter(center);
+}
+
+export async function resolveCenterLogin(centerCode: string) {
+  if (!(await isMultiCenterEnabled())) return { kind: "single" as const };
+  const center = await prisma.center.findUnique({ where: { code: centerCode.trim().toLowerCase() } });
+  if (!center?.active) return { kind: "missing" as const };
+  return { kind: "ready" as const, center: publicCenter(center) };
 }

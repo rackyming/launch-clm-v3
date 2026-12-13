@@ -1,12 +1,12 @@
 import "./load-env";
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/server/password";
-import { backfillContractCenters, backfillHomeCenters, bindUnscopedEntities, upsertCenterDefinitions } from "./provision-centers";
+import { backfillContractCenters, backfillHomeCenters, bindUnscopedEntities, ensureSystemConfigRows } from "./provision-centers";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  await upsertCenterDefinitions(prisma);
+  await ensureSystemConfigRows(prisma);
   const bound = await bindUnscopedEntities(prisma);
   const contracts = await backfillContractCenters(prisma);
   const homes = await backfillHomeCenters(prisma);
