@@ -5,6 +5,7 @@ import { assertModuleRead, loadMenu } from "@/server/menu";
 import { resolvePageAuth } from "@/server/page-auth";
 import { getZoom } from "@/server/ui-mode";
 import { prisma } from "@/server/db";
+import { ModuleDrillView } from "@/components/module-drill-view";
 import { AuditDesk } from "@/views/audit-desk";
 import { InitiateWizard } from "@/views/initiate-wizard";
 import { Panorama } from "@/views/panorama";
@@ -39,10 +40,18 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
     }
     return <PersonalBoard userId={userId} query={query} view={view} panorama={menu.panorama} />;
   }
-  if (padded === "02") {
-    const parties = await prisma.counterparty.findMany({ take: 40, select: { id: true, name: true } });
-    return <InitiateWizard contractId={id} counterparties={parties} initialFields={[]} />;
-  }
+  const parties = padded === "02" ? await prisma.counterparty.findMany({ take: 40, select: { id: true, name: true } }) : [];
+  const body = moduleBody(padded, userId, id, query, parties);
+  return (
+    <>
+      <ModuleDrillView userId={userId} code={padded} query={query} />
+      {query.drill ? null : body}
+    </>
+  );
+}
+
+function moduleBody(padded: string, userId: string, id: string | undefined, query: Record<string, string | undefined>, parties: { id: string; name: string }[]) {
+  if (padded === "02") return <InitiateWizard contractId={id} counterparties={parties} initialFields={[]} />;
   if (padded === "03") return <Detail userId={userId} id={id || "c-byd"} />;
   if (padded === "04") return <ReviewDesk userId={userId} id={id || "c-byd"} />;
   if (padded === "05") return <Decision userId={userId} id={id || "c-byd"} />;
@@ -65,7 +74,7 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
   if (padded === "23") return <Imports userId={userId} />;
   if (padded === "24") return <Handover userId={userId} />;
   if (padded === "25") return <AuditDesk userId={userId} query={query} />;
-  return <PersonalBoard userId={userId} query={query} view={view} panorama={menu.panorama} />;
+  return null;
 }
 
 function Phones() {

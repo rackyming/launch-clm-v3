@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import type { Prisma } from "@prisma/client";
+import { buildGeo, regionOf } from "@/domain/geo";
 import { confidenceBand, DEFAULT_STAGE_SLA, dwellDays, isOverdue, PIPELINE, round1, slaState, stageName, stageOf, type SlaState, type StageKey } from "@/domain/flow-sla";
 import { audit, cfg, loadActor } from "./access";
 import { prisma } from "./db";
@@ -49,6 +50,7 @@ export type BoardQuery = {
   backlog?: string;
   inflight?: string;
   q?: string;
+  region?: string;
   page?: string;
   pageSize?: string;
   load?: string;
@@ -124,6 +126,7 @@ type Row = {
   partyAlert: boolean;
   createdAt: string;
   updatedAt: string;
+  region: string;
 };
 
 async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
@@ -137,7 +140,7 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
       owner: { select: { id: true, name: true } },
       department: { select: { id: true, name: true } },
       legalEntity: { select: { id: true, name: true } },
-      center: { select: { id: true, name: true } },
+      center: { select: { id: true, name: true, code: true } },
       parties: { include: { counterparty: { select: { name: true } } } },
       tasks: { where: { status: "PENDING" }, orderBy: { createdAt: "asc" } },
       risks: { select: { id: true, level: true, status: true, ruleCode: true } },
@@ -162,6 +165,7 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
     const stageKey = stage === "terminated" || stage === "other" ? "draft" : stage;
     const task = contract.tasks[0];
     const who = task ? person.get(task.assigneeId) : undefined;
+    const region = regionOf([contract.center?.name, contract.center?.code, contract.legalEntity.name, contract.department.name].filter(Boolean).join(" "));
     const from = task?.createdAt || contract.updatedAt;
     const dwell = dwellDays(from, now);
     const slaDays = stage === "closed" || stage === "terminated" ? 0 : sla[stageKey] || 5;
@@ -204,8 +208,14 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
       partyAlert: alertSet.has(contract.id),
       createdAt: contract.createdAt.toISOString(),
       updatedAt: contract.updatedAt.toISOString(),
+      region,
     };
   });
+  const geo = buildGeo(contracts.map((contract) => {
+    const region = regionOf([contract.center?.name, contract.center?.code, contract.legalEntity.name, contract.department.name].filter(Boolean).join(" "));
+    const who = contract.tasks[0] ? person.get(contract.tasks[0].assigneeId) : undefined;
+    return { createdAt: contract.createdAt, region, assigneeRegion: who ? regionOf(who.department.name) : region };
+  }), now);
   const fields = contracts.flatMap((contract) => contract.fields);
   const since = new Date(now.getTime() - 7 * DAY);
   const centerIds = [...new Set(rows.map((row) => row.centerId).filter(Boolean))];
@@ -218,7 +228,7 @@ async function loadRows(actor: Actor, query: BoardQuery, now = new Date()) {
     take: 500,
   });
   const dataVersion = sha(rows.map((row) => `${row.contractId}:${row.updatedAt}:${row.highOpen}:${row.minConfidence ?? ""}`).join("|") + `|f${fields.length}|a${audits.length}`);
-  return { rows, fields, feedback, signals, alerts, audits, dataVersion, now, contracts };
+  return { rows, fields, feedback, signals, alerts, audits, dataVersion, now, contracts, geo };
 }
 
 function stack(rows: Row[]) {
@@ -349,6 +359,7 @@ export async function panoramaExecutive(userId: string, query: BoardQuery) {
     },
     dwell,
     longest: longest ? { contractNo: longest.contractNo, contractId: longest.contractId, days: longest.dwellDays } : null,
+    geo: snap.geo,
   };
 }
 
@@ -366,6 +377,7 @@ function applyDrill(rows: Row[], query: BoardQuery) {
     if (query.health === "seal" && !row.archiveLate) return false;
     if (query.health === "perf" && !row.perfIssue) return false;
     if (query.health === "party" && !row.partyAlert) return false;
+    if (query.region && row.region !== query.region) return false;
     if (query.q) {
       const text = `${row.name} ${row.contractNo} ${row.counterparty} ${row.assigneeName}`.toLowerCase();
       if (!text.includes(query.q.toLowerCase())) return false;
@@ -423,6 +435,7 @@ type WorkItem = {
   tab: "todo" | "done" | "cc" | "returned";
   status: "pending" | "reviewing" | "returned" | "submitted";
   href: string;
+  region: string;
 };
 
 function riskOf(levels: string[]): WorkItem["risk"] {
@@ -442,6 +455,8 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
         include: {
           owner: true,
           department: true,
+          legalEntity: true,
+          center: true,
           parties: { include: { counterparty: true } },
           risks: true,
         },
@@ -484,6 +499,7 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       tab,
       status,
       href: review ? `/m/04?id=${contract.id}` : `/m/03?id=${contract.id}`,
+      region: regionOf([contract.center?.name, contract.center?.code, contract.legalEntity.name, contract.department.name].filter(Boolean).join(" ")),
     });
   }
   for (const contract of ownedReturned) {
@@ -505,6 +521,7 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       tab: "returned",
       status: "returned",
       href: `/m/02?id=${contract.id}`,
+      region: regionOf([contract.department.name].join(" ")),
     });
   }
   for (const note of notifications) {
@@ -525,6 +542,7 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       tab: "cc",
       status: "pending",
       href: "/m/01",
+      region: "unassigned",
     });
   }
   const dataVersion = sha(items.map((item) => `${item.taskId}:${item.status}:${item.dwellDays}`).join("|"));
@@ -581,10 +599,14 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       configChanges: await prisma.auditEvent.count({ where: { category: "CONFIG" } }),
     } : null,
     items,
+    geo: buildGeo([...new Map(tasks.map((task) => [task.contract.id, {
+      createdAt: task.contract.createdAt,
+      region: regionOf([task.contract.center?.name, task.contract.center?.code, task.contract.legalEntity.name, task.contract.department.name].filter(Boolean).join(" ")),
+    }])).values()], now),
   };
 }
 
-export function filterWorkbench(items: WorkItem[], query: { tab?: string; risk?: string; status?: string; stage?: string; sla?: string; q?: string; dept?: string }) {
+export function filterWorkbench(items: WorkItem[], query: { tab?: string; risk?: string; status?: string; stage?: string; sla?: string; q?: string; dept?: string; region?: string }) {
   return items.filter((item) => {
     if (query.tab && item.tab !== query.tab) return false;
     if (query.risk && item.risk !== query.risk.toUpperCase()) return false;
@@ -593,6 +615,7 @@ export function filterWorkbench(items: WorkItem[], query: { tab?: string; risk?:
     if (query.sla === "overdue" && !isOverdue(item.sla.state)) return false;
     if (query.sla && query.sla !== "overdue" && item.sla.state !== query.sla) return false;
     if (query.dept && item.fromDept !== query.dept) return false;
+    if (query.region && item.region !== query.region) return false;
     if (query.q && !`${item.title} ${item.contractNo} ${item.fromUser} ${item.aiHits.join(" ")}`.toLowerCase().includes(query.q.toLowerCase())) return false;
     return true;
   });

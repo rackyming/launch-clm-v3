@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { PostButton } from "@/components/client";
+import { ChinaGeoMap, Pulse, Ring, Sparkline } from "@/components/tech-viz";
 import { ZoomSwitch } from "@/components/zoom-switch";
+import { regionName } from "@/domain/geo";
 import { keepQuery } from "@/domain/query-string";
 import { panoramaContracts, panoramaExecutive, type BoardQuery } from "@/server/boards";
 import { getUiMode } from "@/server/ui-mode";
@@ -71,9 +73,10 @@ function Coarse({ data, current, mode }: { data: Awaited<ReturnType<typeof panor
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
           {cards.map((card) => (
             <Link key={card.title} href={card.href} className="card p-3">
-              <div className="text-[11px] text-muted">{card.alert ? <span className="mr-1 text-danger">!</span> : <span className="mr-1 text-progress">●</span>}{card.title}</div>
+              <div className="flex items-center justify-between text-[11px] text-muted">{card.alert ? <span className="text-danger">! {card.title}</span> : <span className="inline-flex items-center gap-1"><Pulse />{card.title}</span>}<span className="text-faint">↘</span></div>
               <div className="mt-1 text-2xl font-semibold text-ink">{card.value}</div>
-              <div className="text-sm font-medium text-ink">{card.sub}</div>
+              <Sparkline values={data.geo.spark} />
+              <div className="text-sm text-ink">{card.sub}</div>
               <div className="mt-1 text-[11px] text-faint">{card.hint}</div>
             </Link>
           ))}
@@ -84,7 +87,7 @@ function Coarse({ data, current, mode }: { data: Awaited<ReturnType<typeof panor
         {data.empty ? <p className="text-sm text-muted">暂无真实业务记录</p> : null}
         <div className={`grid gap-2 ${mode === "table" ? "" : "lg:grid-cols-5"}`}>
           {data.stages.map((stage, index) => (
-            <Link key={stage.key} href={link(stage.key === "closed" ? { stage: "closed" } : { stage: stage.key, inflight: "1" })} className="relative rounded-lg border border-line bg-white px-3 py-3 text-ink">
+            <Link key={stage.key} href={link(stage.key === "closed" ? { stage: "closed" } : { stage: stage.key, inflight: "1" })} className="flow-stage relative rounded-lg border border-line bg-[var(--card)] px-3 py-3 text-ink">
               <div className="text-xs text-grey"><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: stageColor[index] }} />{index + 1}. {stage.name}</div>
               <div className="text-2xl font-semibold">{stage.count}</div>
               <div className="text-xs text-muted">{yuan(stage.amount)} · 均停 {stage.avgDwellDays} 天</div>
@@ -93,6 +96,13 @@ function Coarse({ data, current, mode }: { data: Awaited<ReturnType<typeof panor
           ))}
         </div>
       </section>
+      <div className="grid gap-3 xl:grid-cols-[1.2fr_.8fr]">
+        <ChinaGeoMap nodes={data.geo.nodes} flows={data.geo.flows} unassigned={data.geo.unassigned} hrefFor={(region) => link({ region, inflight: "1" })} />
+        <section className="card flex flex-col justify-center gap-4 p-4">
+          <Ring value={data.kpi.inFlight ? Math.round((1 - data.kpi.overdue / data.kpi.inFlight) * 100) : null} label="在途 SLA 内占比" tone="ok" />
+          <Ring value={data.kpi.avgConfidence} label="AI 抽取置信度" />
+        </section>
+      </div>
       <div className="grid gap-3 xl:grid-cols-2">
         <section className="card p-4">
           <div className="mb-2 flex items-center justify-between">
@@ -171,6 +181,7 @@ async function Fine({ userId, query, current }: { userId: string; query: BoardQu
     query.health ? ["health", query.health] : null,
     query.backlog ? ["backlog", "积压"] : null,
     query.inflight ? ["inflight", "在途"] : null,
+    query.region ? ["region", `区域：${regionName(query.region)}`] : null,
   ].filter((item): item is [string, string] => !!item);
   return (
     <div className="space-y-3">
@@ -183,7 +194,7 @@ async function Fine({ userId, query, current }: { userId: string; query: BoardQu
         {chips.map((chip) => (
           <Link key={chip[0]} className="rounded-full border border-[#D1D5DB] bg-[#F3F4F6] px-2 py-1 text-ink" href={`/m/01${keepQuery(current, { [chip[0]]: null, view: "fine", board: "panorama" })}`}>{chip[1]} ×</Link>
         ))}
-        {chips.length ? <Link className="text-muted" href={`/m/01${keepQuery(current, { view: "fine", board: "panorama", stage: null, sla: null, assignee: null, risk: null, bucket: null, health: null, backlog: null, inflight: null })}`}>一键清空</Link> : null}
+        {chips.length ? <Link className="text-muted" href={`/m/01${keepQuery(current, { view: "fine", board: "panorama", stage: null, sla: null, assignee: null, risk: null, bucket: null, health: null, backlog: null, inflight: null, region: null })}`}>一键清空</Link> : null}
       </div>
       <div className="grid gap-2 md:grid-cols-5">
         <Stat label="命中合同" value={`${data.summary.matched} 件`} />

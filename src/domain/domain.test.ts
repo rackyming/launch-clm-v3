@@ -9,6 +9,7 @@ import { accessLevel, assertBusinessApproval, redactContract } from "./permissio
 import { planRoute } from "./route";
 import { screenContract } from "./rules";
 import { canWithdraw, transition } from "./state";
+import { buildGeo, regionOf } from "./geo";
 import { cellLocked, defaultAclMatrix, parseDeptModes, readAclMatrix, sanitizeAclMatrix, visibleModuleCodes } from "./acl-matrix";
 import { flowHorizon, flowNodeState, opinionCaption, urgencyOf } from "./flow-view";
 import { resolveUiMode } from "./ui-mode";
@@ -409,6 +410,13 @@ describe("permissions, clean export, diff, rules, state", () => {
     expect(visibleModuleCodes(matrix, "ROLE-10", "USER")).toHaveLength(25);
     expect(visibleModuleCodes(matrix, "NONE", "SUPER_ADMIN")).toHaveLength(25);
     expect(visibleModuleCodes(matrix, "NONE", "CENTER_ADMIN")).toEqual(["M-01", "M-16", "M-21", "M-25"]);
+    expect(regionOf("集团总部 深圳市元征科技股份有限公司")).toBe("south");
+    expect(regionOf("")).toBe("unassigned");
+    const geo = buildGeo([], new Date("2026-12-13T00:00:00+08:00"));
+    expect(geo.nodes.every((node) => node.count === 0)).toBe(true);
+    expect(geo.flows).toEqual([]);
+    expect(geo.spark).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(geo.unassigned).toBe(0);
     expect(sanitizeAclMatrix({ "ROLE-11": { "M-05": { review: true, approve: true } } })["ROLE-11"]["M-05"].approve).toBe(false);
   });
 

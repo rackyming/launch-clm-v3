@@ -65,10 +65,10 @@ button, input, select, textarea { font-family: inherit; }
 .btn-primary:hover { background: var(--brand-hover); }
 .btn-primary:active { background: var(--brand-press); }
 .btn-danger { background: #fff; color: var(--danger); border-color: var(--danger-line); }
-.btn-ghost { background: #fff; color: var(--ink); border-color: var(--card-line); }
+.btn-ghost { background: var(--card); color: var(--ink); border-color: var(--card-line); }
 .btn-ghost:hover { background: #f3f4f6; }
 .tag { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; line-height: 18px; }
-.field { width: 100%; border: 1px solid var(--card-line); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #fff; color: var(--ink); }
+.field { width: 100%; border: 1px solid var(--card-line); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: var(--card); color: var(--ink); }
 .field:focus { outline: 2px solid #d1d5db; border-color: #86909c; }
 .field:disabled { color: var(--disabled); background: var(--disabled-bg); border-color: var(--disabled-line); }
 .approval-flow { display: flex; gap: 10px; margin: 0; overflow-x: auto; padding: 0 0 6px; list-style: none; }
@@ -80,3 +80,36 @@ a { color: inherit; }
   .approval-flow { flex-direction: column; overflow: visible; }
   .approval-flow > li { min-width: 0; flex-basis: auto; }
 }
+
+.pulse-dot { animation: pulse-dot 1.8s ease-in-out infinite; }
+@keyframes pulse-dot {
+  0%, 100% { opacity: .4; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.4); }
+}
+.flow-stage { position: relative; overflow: hidden; }
+.flow-stage::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -30%;
+  width: 28%;
+  background: linear-gradient(90deg, transparent, rgba(37, 99, 235, .16), transparent);
+  animation: flow-sheen 3.2s linear infinite;
+  pointer-events: none;
+}
+@keyframes flow-sheen { to { transform: translateX(460%); } }
+
+html[data-theme="dark"] {
+  --canvas: #0b0f17;
+  --card: #131926;
+  --card-line: #232c3f;
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --faint: #94a3b8;
+  --line: #232c3f;
+  --disabled-bg: #1c2433;
+  --brand-tint: #1c2433;
+}
+html[data-theme="dark"] .btn-ghost:hover { background: #1c2433; }
+html[data-theme="dark"] header { background: var(--card); }
