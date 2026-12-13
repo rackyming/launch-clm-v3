@@ -34,7 +34,7 @@ export function RiskDonut({ high, mid, low }: { high: number; mid: number; low: 
               return node;
             })
           : null}
-        <text x="60" y="56" textAnchor="middle" fontSize="18" fontWeight="700" fill="#0f2942">
+        <text x="60" y="56" textAnchor="middle" fontSize="18" fontWeight="700" fill="#1C1917">
           {sum}
         </text>
         <text x="60" y="72" textAnchor="middle" fontSize="10" fill="#64748b">
@@ -77,7 +77,7 @@ export function TierBars({
         return (
           <g key={item.key}>
             <rect x={x} y={y} width={barWidth} height={Math.max(barHeight, item.value ? 4 : 0)} rx="6" fill={item.color} />
-            <text x={x + barWidth / 2} y={y - 6} textAnchor="middle" fontSize="12" fontWeight="700" fill="#0f2942">
+            <text x={x + barWidth / 2} y={y - 6} textAnchor="middle" fontSize="12" fontWeight="700" fill="#1C1917">
               {item.value}
             </text>
             <text x={x + barWidth / 2} y={146} textAnchor="middle" fontSize="11" fill="#64748b">

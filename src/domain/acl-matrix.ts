@@ -55,6 +55,21 @@ export const GOVERNANCE_ROLE_CODES = ["ROLE-10", "ROLE-11", "ROLE-12"] as const;
 
 type GrantLists = Partial<Record<Verb, string[]>>;
 
+const ACCOUNT_GRANTS: Record<string, GrantLists> = {
+  SUPER_ADMIN: {
+    read: ["*"],
+    write: ["M-20", "M-21", "M-22", "M-23", "M-24", "M-25"],
+    config: ["M-18", "M-19", "M-20", "M-21", "M-22", "M-23", "M-24", "M-25"],
+  },
+  CENTER_ADMIN: {
+    read: ["M-01", "M-16", "M-21", "M-25"],
+    write: ["M-21"],
+    config: ["M-21"],
+  },
+};
+
+export const ACL_SUBJECTS = [...ROLES.map((role) => role.code), "SUPER_ADMIN", "CENTER_ADMIN"] as const;
+
 const ROLE_GRANTS: Record<string, GrantLists> = {
   "ROLE-01": {
     read: ["M-01", "M-02", "M-03", "M-07", "M-08", "M-11", "M-12", "M-13", "M-14"],
@@ -119,11 +134,15 @@ function allows(list: string[] | undefined, code: string) {
   return !!list && (list.includes("*") || list.includes(code));
 }
 
+function grantsFor(subject: string) {
+  return ACCOUNT_GRANTS[subject] || ROLE_GRANTS[subject] || {};
+}
+
 export function defaultAclMatrix(): AclMatrix {
   const matrix: AclMatrix = {};
-  for (const role of ROLES) {
-    const grant = ROLE_GRANTS[role.code] || {};
-    matrix[role.code] = {};
+  for (const subject of ACL_SUBJECTS) {
+    const grant = grantsFor(subject);
+    matrix[subject] = {};
     for (const mod of APP_MODULES) {
       const cell: AclCell = {
         read: allows(grant.read, mod.code),
@@ -132,9 +151,9 @@ export function defaultAclMatrix(): AclMatrix {
         approve: allows(grant.approve, mod.code),
         config: allows(grant.config, mod.code),
       };
-      if (cellLocked(role.code, "review")) cell.review = false;
-      if (cellLocked(role.code, "approve")) cell.approve = false;
-      matrix[role.code][mod.code] = cell;
+      if (cellLocked(subject, "review")) cell.review = false;
+      if (cellLocked(subject, "approve")) cell.approve = false;
+      matrix[subject][mod.code] = cell;
     }
   }
   return matrix;
@@ -147,25 +166,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function sanitizeAclMatrix(input: unknown): AclMatrix {
   const matrix = defaultAclMatrix();
   if (!isRecord(input)) return matrix;
-  for (const role of ROLES) {
-    const roleInput = input[role.code];
+  for (const subject of ACL_SUBJECTS) {
+    const roleInput = input[subject];
     if (!isRecord(roleInput)) continue;
     for (const mod of APP_MODULES) {
       const cellInput = roleInput[mod.code];
-      const cell = { ...matrix[role.code][mod.code] };
+      const cell = { ...matrix[subject][mod.code] };
       if (isRecord(cellInput)) {
         for (const verb of ACL_VERBS) {
           const value = cellInput[verb.key];
-          if (typeof value === "boolean" && !cellLocked(role.code, verb.key)) cell[verb.key] = value;
+          if (typeof value === "boolean" && !cellLocked(subject, verb.key)) cell[verb.key] = value;
         }
       }
       for (const verb of ACL_VERBS) {
-        if (cellLocked(role.code, verb.key)) cell[verb.key] = false;
+        if (cellLocked(subject, verb.key)) cell[verb.key] = false;
       }
-      matrix[role.code][mod.code] = cell;
+      matrix[subject][mod.code] = cell;
     }
   }
   return matrix;
+}
+
+const EMPTY_CELL: AclCell = { read: false, write: false, review: false, approve: false, config: false };
+
+export function effectiveCell(matrix: AclMatrix, roleCode: string, accountKind: string | null | undefined, moduleCode: string): AclCell {
+  const role = roleCode && roleCode !== "NONE" ? matrix[roleCode]?.[moduleCode] : undefined;
+  const kind = accountKind && accountKind !== "USER" ? matrix[accountKind]?.[moduleCode] : undefined;
+  const left = role || EMPTY_CELL;
+  const right = kind || EMPTY_CELL;
+  return {
+    read: left.read || right.read,
+    write: left.write || right.write,
+    review: left.review || right.review,
+    approve: left.approve || right.approve,
+    config: left.config || right.config,
+  };
+}
+
+export function visibleModuleCodes(matrix: AclMatrix, roleCode: string, accountKind: string | null | undefined) {
+  return APP_MODULES.filter((mod) => effectiveCell(matrix, roleCode, accountKind, mod.code).read).map((mod) => mod.code);
 }
 
 export function readAclMatrix(raw: string | null | undefined): AclMatrix {

@@ -1,3 +1,4 @@
+import { dingtalkSecret, signCardToken } from "@/server/dingtalk-sign";
 import { MobileCard } from "@/views/mobile-card";
 import { cardById } from "@/server/queries";
 import { TIER_LABEL } from "@/domain/catalog";
@@ -9,6 +10,8 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
   const card = await cardById(cardId);
   if (!card) return <div className="p-6">决策卡不存在</div>;
   const votes = card.contract.instances.flatMap((instance) => instance.tasks).filter((task) => task.kind === "VOTE" && task.nodeCode === "NODE-05");
+  const secret = await dingtalkSecret();
+  const token = secret ? signCardToken(secret, card.id, card.userId) : "";
   return (
     <MobileCard
       cardId={card.id}
@@ -22,6 +25,7 @@ export default async function CardPage({ params }: { params: Promise<{ cardId: s
       agreed={votes.filter((task) => task.status === "DONE").length}
       total={votes.length}
       urgent={card.contract.urgent}
+      token={token}
     />
   );
 }

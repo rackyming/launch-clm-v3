@@ -26,7 +26,7 @@ type Person = { id: string; name: string; roleCode: string; title: string };
 
 const STATE_CLASS: Record<FlowState, string> = {
   done: "border-emerald-200 bg-emerald-50/70",
-  current: "border-action bg-white ring-2 ring-blue-200",
+  current: "border-progress bg-progress-tint ring-2 ring-progress-line",
   upcoming: "border-dashed border-slate-200 bg-slate-50",
 };
 
@@ -82,7 +82,7 @@ export function ApprovalPanel({
         <h2 className="text-sm font-semibold text-navy">审批流程</h2>
         <div className="flex flex-wrap gap-3 text-xs text-slate-500">
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />已审</span>
-          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-action" />当前待审</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-progress" />当前待审</span>
           <span><i className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-300" />未到达</span>
         </div>
       </div>

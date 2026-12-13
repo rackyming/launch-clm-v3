@@ -55,8 +55,8 @@ async function main() {
     ["user-audit", "程驰", "ROLE-10", "审计监管人员", "d-audit", "le-yz", "chengc@launch.com", "center-default", "USER"],
     ["user-cfg", "林元稳", "ROLE-11", "业务配置管理员", "d-proc", "le-yz", "linyw@launch.com", "center-default", "USER"],
     ["user-it", "石彦琛", "ROLE-12", "IT 运维与安全管理员", "d-it", "le-yz", "shiyz@launch.com", "center-default", "USER"],
-    ["user-super", "赵衡", "ROLE-10", "超级管理员", "d-audit", "le-yz", "super@launch.com", "center-default", "SUPER_ADMIN"],
-    ["user-admin-hq", "周启明", "ROLE-10", "总部中心管理员", "d-admin", "le-yz", "admin.hq@launch.com", "center-default", "CENTER_ADMIN"],
+    ["user-super", "赵衡", "NONE", "超级管理员", "d-audit", "le-yz", "super@launch.com", "center-default", "SUPER_ADMIN"],
+    ["user-admin-hq", "周启明", "NONE", "总部中心管理员", "d-admin", "le-yz", "admin.hq@launch.com", "center-default", "CENTER_ADMIN"],
   ];
   const whitelist = JSON.stringify(["ROLE-01", "ROLE-02", "ROLE-03", "ROLE-04", "ROLE-05", "ROLE-06", "ROLE-07", "ROLE-08", "ROLE-09", "ROLE-10"]);
   for (const [id, name, roleCode, title, departmentId, legalEntityId, email, homeCenterId, accountKind] of users) {
@@ -655,9 +655,9 @@ async function seedMultiCenterFixture(whitelist: string) {
     data: { dataBoundary: "DEPARTMENT" },
   });
   const extra: [string, string, string, string, string, string, string, string, string][] = [
-    ["user-admin-south", "陈启南", "ROLE-10", "华南中心管理员", "d-south-sales", "le-south", "admin.south@launch.com", "center-south", "CENTER_ADMIN"],
+    ["user-admin-south", "陈启南", "NONE", "华南中心管理员", "d-south-sales", "le-south", "admin.south@launch.com", "center-south", "CENTER_ADMIN"],
     ["user-south", "王华南", "ROLE-01", "华南合同经办人", "d-south-sales", "le-south", "south.wang@launch.com", "center-south", "USER"],
-    ["user-admin-os", "林海", "ROLE-10", "海外中心管理员", "d-os-sales", "le-os", "admin.os@launch.com", "center-overseas", "CENTER_ADMIN"],
+    ["user-admin-os", "林海", "NONE", "海外中心管理员", "d-os-sales", "le-os", "admin.os@launch.com", "center-overseas", "CENTER_ADMIN"],
     ["user-os", "王海外", "ROLE-01", "海外合同经办人", "d-os-sales", "le-os", "os.wang@launch.com", "center-overseas", "USER"],
   ];
   for (const [id, name, roleCode, title, departmentId, legalEntityId, email, homeCenterId, accountKind] of extra) {

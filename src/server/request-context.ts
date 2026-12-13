@@ -9,6 +9,9 @@ export type CenterScopeState = {
   enforce: boolean;
   accessMode: AccessMode;
   userId?: string | null;
+  ip?: string | null;
+  userAgent?: string | null;
+  requestId?: string | null;
 };
 
 export const OPEN_SCOPE: CenterScopeState = { centerId: null, enforce: false, accessMode: "MEMBER" };

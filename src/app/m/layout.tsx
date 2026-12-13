@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { Shell } from "@/components/shell";
 import { resolvePageAuth } from "@/server/page-auth";
+import { loadMenu } from "@/server/menu";
 import { currentUser, listUsers } from "@/server/queries";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +11,15 @@ export default async function ModuleLayout({ children }: { children: React.React
   if (!auth.userId) redirect("/login");
   const user = await currentUser(auth.userId);
   const users = auth.mode === "demo" ? await listUsers() : [];
+  const menu = await loadMenu(auth.userId);
   return (
     <Shell
+      menu={{
+        groups: menu.groups.map((group) => ({ title: group.title, items: group.items.map((item) => ({ id: item.id, label: item.label, badge: item.badge })) })),
+        tabs: menu.tabs.map((tab) => ({ id: tab.id, label: tab.label })),
+        visibleCount: menu.visibleCount,
+        total: menu.total,
+      }}
       demo={auth.mode === "demo"}
       user={user}
       users={users.map((item) => ({ id: item.id, name: item.name, roleCode: item.roleCode, title: item.title }))}

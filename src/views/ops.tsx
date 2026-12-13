@@ -11,6 +11,7 @@ import { accessLevel } from "@/domain/permissions";
 import { formalityIndex } from "@/domain/formality";
 import { dashboardBundle, contractDetail, ledger, listUsers } from "@/server/queries";
 import { getUiMode } from "@/server/ui-mode";
+import { RuleEditor, RouteEditor } from "@/components/governance-editors";
 import { Denied } from "./initiate";
 import { SIG_WEIGHTS } from "@/domain/catalog";
 
@@ -66,6 +67,12 @@ export async function Detail({ userId, id = "c-byd" }: { userId: string; id?: st
         <section className="card p-3"><div className="text-xs text-slate-400">关系链</div><b>{chain.length ? chain.join("；") : contract.relationType}</b></section>
       </div>
       <Section title="正文"><pre className="whitespace-pre-wrap text-sm leading-6">{contract.bodyText}</pre></Section>
+      <section className="card space-y-3 p-4 text-sm">
+        <h2 className="font-semibold">主链路操作</h2>
+        <JsonForm url={`/api/v3/contracts/${id}/withdraw`} submitLabel="撤回" fields={[{ name: "reason", label: "撤回原因", placeholder: "尚未产生审批动作时才可撤回" }]} />
+        <JsonForm url={`/api/v3/approvals/${id}/business`} submitLabel="业务线审阅" fields={[{ name: "taskId", label: "任务 ID", placeholder: "NODE-04 待办任务" }, { name: "conclusion", label: "结论", options: [{ value: "AGREE", label: "同意" }, { value: "RETURN", label: "退回" }] }, { name: "reason", label: "原因", placeholder: "退回时必填" }]} />
+        <PostButton url={`/api/v3/contracts/${id}/final-lock`} label="定稿锁" />
+      </section>
       <div className="flex gap-2">
         <Link className="btn btn-ghost" href={`/m/04?id=${id}`}>审查</Link>
         <Link className="btn btn-ghost" href={`/m/05?id=${id}`}>决策</Link>
@@ -150,6 +157,7 @@ export async function Performance({ userId, id = "c-dealer" }: { userId: string;
           { name: "date", label: "日期", placeholder: "2026-12-12" },
         ]} />
       </Section>
+      <PostButton url={`/api/v3/contracts/${id}/close`} label="结清" />
     </div>
   );
 }
@@ -280,7 +288,8 @@ export async function Rules({ userId }: { userId: string }) {
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">M-18 规则库 · RULE-01 至 RULE-31</h1>
-      <p className="text-sm text-slate-500">发布必须双人复核，提交人不能复核自己。在途合同保留原快照。</p>
+      <p className="text-sm text-slate-500">发布必须双人复核，提交人不能复核自己。已发布版本才进入审查筛查，在途合同保留原快照。</p>
+      <RuleEditor />
       <section className="card max-h-[640px] overflow-auto">
         <table className="w-full text-left text-xs">
           <thead className="sticky top-0 bg-slate-50"><tr><th className="px-2 py-2">编号</th><th>问题</th><th>动作</th><th>执行</th><th>状态</th></tr></thead>
@@ -316,7 +325,8 @@ export async function Routes({ userId }: { userId: string }) {
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">M-20 路由审批配置</h1>
       <p className="text-sm">K2 金额档 &lt;10 万 / 10–50 万 / ≥50 万。未定额按预估上限。K1 豁免开关当前 <b>{k1 === "true" ? "开启" : "关闭"}</b>（{bundle.configs.find((item) => item.key === "k1.exemptionDoc")?.value}）。关闭后即使四条件满足也走完整会签。</p>
-      {bundle.actor.roleCode === "ROLE-11" ? (
+      <RouteEditor />
+      {bundle.actor.roleCode === "ROLE-11" || bundle.actor.accountKind === "SUPER_ADMIN" ? (
         <div className="flex gap-2">
           <PostButton url="/api/v3/admin/config" payload={{ key: "k1.exemption", value: k1 === "true" ? "false" : "true" }} label={k1 === "true" ? "关闭简易通道豁免" : "开启简易通道豁免"} />
           <PostButton url="/api/v3/admin/config" payload={{ key: "minReadSeconds", value: "15" }} label="阅读门槛恢复 15 秒" tone="ghost" />
@@ -340,7 +350,8 @@ export async function Org({ userId }: { userId: string }) {
       members: members.filter((user) => user.departmentId === id && ["ROLE-01", "ROLE-02", "ROLE-03"].includes(user.roleCode)),
     }))
     .filter((dept) => dept.members.length);
-  const canEditMatrix = bundle.actor.roleCode === "ROLE-11";
+  const canEditMatrix = bundle.actor.roleCode === "ROLE-11" || bundle.actor.accountKind === "SUPER_ADMIN";
+  const matrixVersion = Number(bundle.configs.find((item) => item.key === "acl.matrix.version")?.value || 0);
   const canEditDept = bundle.actor.roleCode === "ROLE-11" || bundle.actor.roleCode === "ROLE-12";
   return (
     <div className="space-y-3">
@@ -360,6 +371,7 @@ export async function Org({ userId }: { userId: string }) {
           matrix={matrix}
           actorRole={bundle.actor.roleCode}
           canEditMatrix={canEditMatrix}
+          matrixVersion={matrixVersion}
           canEditDept={canEditDept}
           syncSummary={bundle.syncs[0]?.summary || ""}
         />
@@ -387,7 +399,7 @@ export async function Org({ userId }: { userId: string }) {
               </tbody>
             </table>
           </section>
-          <AclMatrix initial={matrix} initialRole={bundle.actor.roleCode} canEdit={canEditMatrix} variant="table" />
+          <AclMatrix initial={matrix} initialRole={bundle.actor.roleCode === "NONE" ? "ROLE-01" : bundle.actor.roleCode} canEdit={canEditMatrix} variant="table" version={matrixVersion} />
         </div>
       )}
       <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />

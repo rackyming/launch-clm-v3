@@ -7,6 +7,7 @@ export interface Actor {
   departmentId: string;
   legalEntityId: string;
   bodyGrantUntil?: Date | null;
+  accountKind?: string | null;
 }
 
 export interface ContractScope {
@@ -36,6 +37,8 @@ function rawAccessLevel(actor: Actor, contract: ContractScope, now: Date, center
   const assigned = contract.assigneeIds.includes(actor.id) || contract.ownerId === actor.id;
   const grant = actor.bodyGrantUntil && actor.bodyGrantUntil > now;
 
+  if (actor.accountKind === "SUPER_ADMIN") return "FULL";
+  if (actor.accountKind === "CENTER_ADMIN") return sameEntity || centerWide || assigned ? "FULL" : "NONE";
   if (actor.roleCode === "ROLE-12") return grant ? "FULL" : "REDACTED";
   if (actor.roleCode === "ROLE-11") return "META";
   if (!sameEntity && !assigned) return "NONE";
@@ -76,7 +79,8 @@ export function assertBody(actor: Actor, contract: ContractScope): Result<{ acce
 }
 
 export function assertBusinessApproval(actor: Actor): Result<true> {
-  if (actor.roleCode === "ROLE-11" || actor.roleCode === "ROLE-12") return fail("ERR-AUTH-004");
+  if (actor.accountKind === "SUPER_ADMIN" || actor.accountKind === "CENTER_ADMIN") return fail("ERR-AUTH-004");
+  if (actor.roleCode === "NONE" || actor.roleCode === "ROLE-11" || actor.roleCode === "ROLE-12") return fail("ERR-AUTH-004");
   return { ok: true, data: true };
 }
 

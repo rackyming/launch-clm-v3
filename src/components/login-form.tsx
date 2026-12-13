@@ -52,7 +52,7 @@ export function LoginForm({
         }}
       >
         <div className="mb-5 flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-full bg-navy text-sm font-bold text-white">元</div>
+          <div className="grid h-10 w-10 place-items-center rounded-full bg-brand text-sm font-bold text-white">元</div>
           <div>
             <h1 className="text-lg font-semibold text-navy">{title}</h1>
             <p className="text-xs text-slate-500">{subtitle}</p>

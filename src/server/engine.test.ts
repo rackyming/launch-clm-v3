@@ -179,11 +179,15 @@ describe("approval engine integration", () => {
       method: "POST",
       path: "admin/acl-matrix",
       userId: "user-cfg",
-      body: { matrix: { "ROLE-12": { "M-05": { read: true, write: false, review: true, approve: true, config: false } } } },
+      body: {
+        matrix: { "ROLE-12": { "M-05": { read: true, write: false, review: true, approve: true, config: false } } },
+        reason: "回归校验审批列仍然锁定",
+        baseVersion: 0,
+      },
     });
     expect(matrix.body.ok).toBe(true);
     if (!matrix.body.ok) return;
-    const cell = (matrix.body.data as { "ROLE-12": { "M-05": { read: boolean; review: boolean; approve: boolean } } })["ROLE-12"]["M-05"];
+    const cell = (matrix.body.data as { matrix: { "ROLE-12": { "M-05": { read: boolean; review: boolean; approve: boolean } } } }).matrix["ROLE-12"]["M-05"];
     expect(cell.review).toBe(false);
     expect(cell.approve).toBe(false);
     expect(cell.read).toBe(true);

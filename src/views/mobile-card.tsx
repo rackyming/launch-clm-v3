@@ -14,6 +14,7 @@ export function MobileCard({
   agreed,
   total,
   urgent,
+  token = "",
 }: {
   cardId: string;
   name: string;
@@ -26,12 +27,13 @@ export function MobileCard({
   agreed: number;
   total: number;
   urgent: boolean;
+  token?: string;
 }) {
   const [msg, setMsg] = useState("");
   async function act(action: string) {
     const res = await fetch("/api/v3/dingtalk/callback", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-yz-card-token": token },
       body: JSON.stringify({ cardId, action, reason: action === "REJECT" ? "移动端退回：付款节点未接受" : "", requestId: `${cardId}-${action}-${Date.now()}` }),
     });
     const json = await res.json();
@@ -45,9 +47,9 @@ export function MobileCard({
   return (
     <div className="min-h-screen bg-[#eef2f6] px-3 py-4 text-[#0f172a]">
       <div className="mb-2 text-center text-xs text-slate-400">9:41 · 工作通知 · 元征合同风控</div>
-      <div className="rounded-2xl bg-[#0f2942] p-4 text-white">
+      <div className="rounded-2xl bg-[#1E1214] p-4 text-white">
         <div className="flex gap-2 text-xs">
-          <span className="rounded bg-[#1677ff] px-2 py-0.5">30 秒决策卡</span>
+          <span className="rounded bg-[#E62129] px-2 py-0.5">30 秒决策卡</span>
           {urgent ? <span className="rounded bg-red-500 px-2 py-0.5">加急</span> : null}
         </div>
         <h1 className="mt-2 text-lg font-semibold leading-6">{name}</h1>
@@ -89,6 +91,7 @@ export function MobileH5({
   risks,
   exposures,
   nonHits,
+  token = "",
 }: {
   cardId: string;
   name: string;
@@ -99,6 +102,7 @@ export function MobileH5({
   risks: { title: string; detail: string }[];
   exposures: { title: string; detail: string }[];
   nonHits: string[];
+  token?: string;
 }) {
   const [ms, setMs] = useState(initialMs);
   const [open, setOpen] = useState(expanded);
@@ -120,7 +124,7 @@ export function MobileH5({
         bucket = 0;
         fetch(`/api/v3/dingtalk/${cardId}/heartbeat`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-yz-card-token": token },
           body: JSON.stringify({ deltaMs: delta, contextExpanded: true, foreground: true }),
         }).catch(() => undefined);
       }
@@ -136,7 +140,7 @@ export function MobileH5({
       <h1 className="mt-1 text-base font-semibold">{name}</h1>
       <div className="mt-2 rounded-xl bg-white p-3">
         <div className="flex items-center justify-between text-sm"><span>K6 阅读计时</span><b className={ms >= requiredMs ? "text-emerald-600" : "text-red-600"}>{String(sec).padStart(2, "0")}s / {need}s {paused ? "暂停" : ""}</b></div>
-        <div className="mt-2 h-1.5 rounded bg-slate-100"><div className="h-full bg-[#1677ff]" style={{ width: `${Math.min(100, (ms / requiredMs) * 100)}%` }} /></div>
+        <div className="mt-2 h-1.5 rounded bg-slate-100"><div className="h-full bg-progress" style={{ width: `${Math.min(100, (ms / requiredMs) * 100)}%` }} /></div>
         {!open ? <button className="btn btn-primary mt-2" onClick={() => setOpen(true)}>展开背景并开始计时</button> : <p className="mt-2 text-xs leading-5 text-slate-600">{background}</p>}
       </div>
       {risks.map((risk) => (
@@ -170,7 +174,7 @@ export function MobileH5({
         onClick={async () => {
           const res = await fetch("/api/v3/dingtalk/callback", {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", "x-yz-card-token": token },
             body: JSON.stringify({ cardId, action: "AGREE", reason, requestId: `${cardId}-h5-${Date.now()}` }),
           });
           const json = await res.json();

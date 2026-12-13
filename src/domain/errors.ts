@@ -8,6 +8,7 @@ export const ERRORS = {
   "ERR-AUTH-007": "会话无效或已过期",
   "ERR-SCOPE-001": "数据范围越权",
   "ERR-FILE-001": "文件安全扫描未通过",
+  "ERR-FIELD-001": "必填字段缺失",
   "ERR-DIFF-001": "表单与正文差异",
   "ERR-DIFF-002": "附件或交叉引用无法定位",
   "ERR-DIFF-003": "存在待处置差异条目",

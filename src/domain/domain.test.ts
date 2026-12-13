@@ -9,7 +9,7 @@ import { accessLevel, assertBusinessApproval, redactContract } from "./permissio
 import { planRoute } from "./route";
 import { screenContract } from "./rules";
 import { canWithdraw, transition } from "./state";
-import { cellLocked, defaultAclMatrix, parseDeptModes, readAclMatrix, sanitizeAclMatrix } from "./acl-matrix";
+import { cellLocked, defaultAclMatrix, parseDeptModes, readAclMatrix, sanitizeAclMatrix, visibleModuleCodes } from "./acl-matrix";
 import { flowHorizon, flowNodeState, opinionCaption, urgencyOf } from "./flow-view";
 import { resolveUiMode } from "./ui-mode";
 import { countersignGate, judgeBallots, opinionVisible } from "./vote";
@@ -403,6 +403,13 @@ describe("permissions, clean export, diff, rules, state", () => {
     expect(parsed["ROLE-11"]["M-21"].approve).toBe(false);
     expect(parsed["ROLE-11"]["M-21"].config).toBe(true);
     expect(parseDeptModes('{"d-legal":"manual","d-sales":"oa","bad":"x"}')).toEqual({ "d-legal": "manual", "d-sales": "oa" });
+    const matrix = defaultAclMatrix();
+    expect(visibleModuleCodes(matrix, "ROLE-01", "USER")).toHaveLength(9);
+    expect(visibleModuleCodes(matrix, "ROLE-04", "USER")).toHaveLength(7);
+    expect(visibleModuleCodes(matrix, "ROLE-10", "USER")).toHaveLength(25);
+    expect(visibleModuleCodes(matrix, "NONE", "SUPER_ADMIN")).toHaveLength(25);
+    expect(visibleModuleCodes(matrix, "NONE", "CENTER_ADMIN")).toEqual(["M-01", "M-16", "M-21", "M-25"]);
+    expect(sanitizeAclMatrix({ "ROLE-11": { "M-05": { review: true, approve: true } } })["ROLE-11"]["M-05"].approve).toBe(false);
   });
 
   it("hides countersign text and classifies approval nodes and urgency", () => {

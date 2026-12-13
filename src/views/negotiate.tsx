@@ -31,6 +31,10 @@ export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: s
           <JsonForm url={`/api/v3/contracts/${id}/clean-export`} submitLabel="导出并提交法务复核" fields={[{ name: "reviewerId", label: "法务复核人", options: [{ value: "user-chen", label: "陈静 · 法务" }] }]} />
         </section>
       )}
+      <section className="card p-4">
+        <h2 className="mb-2 text-sm font-semibold">登记对方回传</h2>
+        <JsonForm url={`/api/v3/contracts/${id}/counterparty-returns`} submitLabel="登记对方回传" fields={[{ name: "fileName", label: "文件名", placeholder: "对方回传.docx" }, { name: "theirText", label: "回传正文", placeholder: "粘贴对方条款" }]} />
+      </section>
       <div className="grid grid-cols-[280px_1fr_1fr] gap-3">
         <section className="card p-3 text-sm">
           <h2 className="mb-2 font-semibold">差异清单</h2>

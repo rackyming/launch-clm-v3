@@ -111,7 +111,7 @@ export function PostButton({
   url,
   payload,
   label,
-  tone = "primary",
+  tone = "ghost",
   reload = true,
 }: {
   url: string;
@@ -269,7 +269,7 @@ export function ReadGate({
         </div>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-100">
-        <div className={`h-full ${ready ? "bg-emerald-500" : "bg-action"}`} style={{ width: `${Math.min(100, (ms / requiredMs) * 100)}%` }} />
+        <div className={`h-full ${ready ? "bg-ok" : "bg-progress"}`} style={{ width: `${Math.min(100, (ms / requiredMs) * 100)}%` }} />
       </div>
       {!expanded ? (
         <button
@@ -304,7 +304,7 @@ export function FieldConfirm({ contractId, fields }: { contractId: string; field
         <span>已确认 {done}/18</span>
       </div>
       <div className="mb-3 h-1.5 overflow-hidden rounded bg-slate-100">
-        <div className="h-full bg-action" style={{ width: `${(done / 18) * 100}%` }} />
+        <div className="h-full bg-progress" style={{ width: `${(done / 18) * 100}%` }} />
       </div>
       <div className="max-h-[640px] space-y-2 overflow-auto pr-1">
         {rows.map((row) => (

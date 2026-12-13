@@ -15,9 +15,18 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
   const joined = path.join("/");
   const url = new URL(request.url);
   let body: Record<string, unknown> | undefined;
+  let rawBody = "";
   if (request.method !== "GET" && request.method !== "HEAD") {
-    body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    rawBody = await request.text();
+    if (rawBody) {
+      try {
+        body = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+    } else body = {};
   }
+  const headers = Object.fromEntries(request.headers.entries());
   const jar = await cookies();
   const mode = authMode();
 
@@ -91,7 +100,18 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
     centerId,
     accessMode,
     sessionToken: token,
+    rawBody,
+    headers,
   });
+  const attachment = result.body.ok && result.body.data && typeof result.body.data === "object" && "attachment" in (result.body.data as object)
+    ? (result.body.data as { attachment: boolean; body: string; contentType: string; filename: string })
+    : null;
+  if (attachment?.attachment) {
+    return new NextResponse(attachment.body, {
+      status: 200,
+      headers: { "content-type": attachment.contentType, "content-disposition": `attachment; filename="${attachment.filename}"` },
+    });
+  }
   const response = NextResponse.json(result.body, { status: result.status });
   if (result.cookie?.op === "set") {
     response.cookies.set({ name: result.cookie.name, value: result.cookie.value, maxAge: result.cookie.maxAge, ...sessionCookieBase() });
