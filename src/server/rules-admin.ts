@@ -1,12 +1,11 @@
 import type { RoutePlan } from "@/domain/route";
-import { audit, loadActor } from "./access";
+import { assertVerb, audit } from "./access";
 import { prisma } from "./db";
 import { rid } from "./audit";
 import { ApiError } from "./http";
 
-function assertWriter(actor: { roleCode: string; accountKind?: string | null }) {
-  if (actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-11") return;
-  throw new ApiError("ERR-AUTH-003", 403);
+function assertWriter(userId: string, moduleCode: "M-18" | "M-20") {
+  return assertVerb(userId, moduleCode, "config", "ERR-AUTH-003");
 }
 
 export async function listRules() {
@@ -14,8 +13,7 @@ export async function listRules() {
 }
 
 export async function saveRule(userId: string, input: { code: string; question: string; action: "BLOCK" | "WARN"; dsl?: string; id?: string }) {
-  const actor = await loadActor(userId);
-  assertWriter(actor);
+  const actor = await assertWriter(userId, "M-18");
   if (!input.code || !input.question) throw new ApiError("ERR-RULE-001", 422, "规则编号与问题必填");
   if (input.id) {
     const current = await prisma.ruleDef.findUnique({ where: { id: input.id } });
@@ -52,8 +50,7 @@ export async function saveRule(userId: string, input: { code: string; question: 
 }
 
 export async function toggleRule(userId: string, code: string, enabled: boolean) {
-  const actor = await loadActor(userId);
-  assertWriter(actor);
+  const actor = await assertWriter(userId, "M-18");
   const rule = await prisma.ruleDef.findUnique({ where: { code } });
   if (!rule) throw new ApiError("ERR-RULE-001", 404, "规则不存在");
   if (rule.action === "BLOCK" && !enabled) throw new ApiError("ERR-RULE-003", 400, "BLOCK 级规则不可关闭");
@@ -65,8 +62,7 @@ export async function toggleRule(userId: string, code: string, enabled: boolean)
 }
 
 export async function submitRuleReview(userId: string, code: string) {
-  const actor = await loadActor(userId);
-  assertWriter(actor);
+  const actor = await assertWriter(userId, "M-18");
   const rule = await prisma.ruleDef.findUnique({ where: { code } });
   if (!rule) throw new ApiError("ERR-RULE-001", 404, "规则不存在");
   return prisma.ruleDef.update({
@@ -94,8 +90,7 @@ export async function listRoutes() {
 }
 
 export async function saveRouteDraft(userId: string, bands: { minAmount: number; maxAmount: number | null; label: string; nodes: string[]; days: number }[]) {
-  const actor = await loadActor(userId);
-  assertWriter(actor);
+  const actor = await assertWriter(userId, "M-20");
   const problem = validateBands(bands);
   if (problem) throw new ApiError("ERR-ROUTE-001", 422, problem);
   await prisma.routeConfig.deleteMany({ where: { line: "AMOUNT", status: "DRAFT" } });
@@ -123,8 +118,7 @@ export async function saveRouteDraft(userId: string, bands: { minAmount: number;
 }
 
 export async function submitRouteReview(userId: string) {
-  const actor = await loadActor(userId);
-  assertWriter(actor);
+  const actor = await assertWriter(userId, "M-20");
   const drafts = await prisma.routeConfig.findMany({ where: { line: "AMOUNT", status: "DRAFT" } });
   if (!drafts.length) throw new ApiError("ERR-ROUTE-001", 400, "没有待提交的金额档草稿");
   await prisma.routeConfig.updateMany({ where: { line: "AMOUNT", status: "DRAFT" }, data: { status: "PENDING_REVIEW", submittedBy: actor.id, draftedBy: actor.id } });
@@ -132,8 +126,7 @@ export async function submitRouteReview(userId: string) {
 }
 
 export async function reviewRoutes(userId: string, decision: "APPROVE" | "REJECT") {
-  const actor = await loadActor(userId);
-  if (actor.accountKind !== "SUPER_ADMIN") throw new ApiError("ERR-AUTH-003", 403, "金额档复核人须为超级管理员");
+  const actor = await assertVerb(userId, "M-20", "config", "ERR-AUTH-004");
   const rows = await prisma.routeConfig.findMany({ where: { line: "AMOUNT", status: "PENDING_REVIEW" } });
   if (!rows.length) throw new ApiError("ERR-ROUTE-001", 400, "没有待复核的金额档");
   if (rows.some((row) => row.draftedBy === actor.id || row.submittedBy === actor.id)) {

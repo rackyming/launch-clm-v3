@@ -502,12 +502,16 @@ model ArchiveRecord {
 }
 
 model BorrowRecord {
-  id         String @id
-  contractId String
-  userId     String
-  purpose    String
-  until      String
-  status     String
+  id           String   @id
+  contractId   String
+  userId       String
+  purpose      String
+  until        String
+  status       String
+  approverId   String?
+  returnedAt   String?
+  writeoffNote String?
+  createdAt    DateTime @default(now())
 }
 
 model PerformancePlan {
@@ -572,13 +576,16 @@ model PerformanceIssue {
 }
 
 model RiskReport {
-  id         String   @id
-  contractId String
-  contract   Contract @relation(fields: [contractId], references: [id])
-  facts      String
-  status     String
-  reporterId String
-  createdAt  DateTime @default(now())
+  id          String    @id
+  contractId  String
+  contract    Contract  @relation(fields: [contractId], references: [id])
+  facts       String
+  status      String
+  reporterId  String
+  ownerId     String?
+  deliveredAt DateTime?
+  closedAt    DateTime?
+  createdAt   DateTime  @default(now())
 }
 
 model CreditSnapshot {
@@ -814,4 +821,37 @@ model SystemConfig {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+model SignRecord {
+  id         String   @id
+  contractId String
+  userId     String
+  note       String?
+  createdAt  DateTime @default(now())
+}
+
+model IntegrationCall {
+  id         String   @id
+  provider   String
+  operation  String
+  ok         Boolean
+  degraded   Boolean  @default(false)
+  latencyMs  Int      @default(0)
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([provider, createdAt])
+}
+
+model WhitelistTerm {
+  id          String   @id
+  category    String
+  term        String
+  note        String?
+  status      String   @default("DRAFT")
+  submittedBy String?
+  reviewedBy  String?
+  createdAt   DateTime @default(now())
 }

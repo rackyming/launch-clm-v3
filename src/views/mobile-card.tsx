@@ -49,7 +49,7 @@ export function MobileCard({
       <div className="mb-2 text-center text-xs text-slate-400">9:41 · 工作通知 · 元征合同风控</div>
       <div className="rounded-2xl bg-[#1E1214] p-4 text-white">
         <div className="flex gap-2 text-xs">
-          <span className="rounded bg-[#E62129] px-2 py-0.5">30 秒决策卡</span>
+          <span className="rounded bg-brand px-2 py-0.5 text-white">30 秒决策卡</span>
           {urgent ? <span className="rounded bg-red-500 px-2 py-0.5">加急</span> : null}
         </div>
         <h1 className="mt-2 text-lg font-semibold leading-6">{name}</h1>

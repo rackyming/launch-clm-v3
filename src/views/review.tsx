@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ApprovalPanel } from "@/components/approval-flow";
 import { JsonForm, PostButton, ReadGate } from "@/components/client";
+import { DrillHeader } from "@/components/drill-header";
+import { FeedbackActions } from "@/components/journey-client";
 import { ModeToggle } from "@/components/mode-toggle";
 import { levelLabel, levelTone, tierTone, yuan } from "@/components/ui";
 import { contractDetail, listUsers } from "@/server/queries";
@@ -8,7 +10,7 @@ import { getUiMode } from "@/server/ui-mode";
 import { ReviewConsole } from "./review-console";
 import { Denied } from "./initiate";
 
-export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?: string }) {
+export async function ReviewDesk({ userId, id, back }: { userId: string; id: string; back?: string }) {
   const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
   if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
@@ -19,15 +21,14 @@ export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold text-action">M-04 审查处置工作台</div>
-          <h1 className="text-lg font-semibold">{contract.name}</h1>
+          <DrillHeader eyebrow="M-04 审查处置" title={contract.name} back={back || "/m/04"} />
           <p className="text-xs text-slate-500">{contract.contractNo} · {contract.parties[0]?.counterparty.name} · {yuan(contract.approvalAmount)} · {contract.currentNode}</p>
         </div>
         <div className="flex flex-col items-end gap-2">
           <ModeToggle mode={mode} />
           <div className="flex gap-2">
             <span className={`tag ${tierTone(contract.amountTier)}`}>{contract.tierLabel}</span>
-            {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
+            {contract.urgent ? <span className="tag bg-warn-tint text-warn">! 加急</span> : null}
             <Link className="btn btn-ghost" href={`/m/05?id=${id}`}>审批决策</Link>
           </div>
         </div>
@@ -60,7 +61,7 @@ export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?
           <h2 className="mb-2 text-sm font-semibold">合同原文 · v{contract.versionNo}</h2>
           <div className="space-y-2">
             {contract.clauses.map((clause) => (
-              <div key={clause.id} className={`rounded-lg border px-3 py-2 text-sm ${clause.highlight === "high" ? "border-red-300 bg-red-50" : clause.highlight === "mid" || clause.highlight === "exposure" ? "border-amber-300 bg-amber-50" : clause.highlight === "low" ? "border-emerald-300 bg-emerald-50" : "border-slate-100"}`}>
+              <div key={clause.id} className={`rounded-lg border px-3 py-2 text-sm ${clause.highlight === "high" ? "border-danger-line" : clause.highlight === "mid" || clause.highlight === "exposure" ? "border-warn-line" : clause.highlight === "low" ? "border-ok-line" : "border-line"}`}>
                 <div className="text-xs font-semibold text-slate-500">{clause.title}</div>
                 {clause.text}
               </div>
@@ -81,11 +82,7 @@ export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?
                 <h3 className="mt-2 font-semibold">{active.title}</h3>
                 <p className="mt-1 text-slate-600">{active.detail}</p>
                 <p className="mt-2 text-xs text-slate-500">建议：{active.suggestion}</p>
-                <div className="mt-3 flex gap-2">
-                  <PostButton url={`/api/v3/risk/items/${active.id}/feedback`} payload={{ type: "ADOPT" }} label="采纳" />
-                  <PostButton url={`/api/v3/risk/items/${active.id}/feedback`} payload={{ type: "REWRITE", rewrite: "建议改为对称逾期付款违约金" }} label="改写" tone="ghost" />
-                  <PostButton url={`/api/v3/risk/items/${active.id}/feedback`} payload={{ type: "FALSE_POSITIVE", fpReason: "行业惯例且已有其他约束" }} label="误报" tone="ghost" />
-                </div>
+                {pkg && pkg.assigneeId === userId ? <FeedbackActions riskId={active.id} /> : <p className="mt-3 text-xs text-muted">只有风险包处理人可以提交改写或误报。</p>}
                 {pkg && pkg.assigneeId === userId && pkg.status !== "SUBMITTED" ? (
                   <div className="mt-3">
                     <JsonForm

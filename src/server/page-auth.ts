@@ -10,7 +10,8 @@ export async function resolvePageAuth() {
   if (!multiCenter) {
     const center = await ensureDefaultCenter().catch(() => null);
     if (mode === "demo") {
-      const userId = jar.get("yz_user")?.value || "user-li";
+      const userId = jar.get("yz_user")?.value || null;
+      if (!userId) return { mode, userId: null as string | null, center, centers: [] as { code: string; name: string; accessMode?: string }[], accountKind: null as string | null, accessMode: null, multiCenter: false };
       return { mode, userId, center, centers: [] as { code: string; name: string; accessMode?: string }[], accountKind: null as string | null, accessMode: "MEMBER" as const, multiCenter: false };
     }
     const token = jar.get("yz_session")?.value;
@@ -27,7 +28,8 @@ export async function resolvePageAuth() {
     };
   }
   if (mode === "demo") {
-    const userId = jar.get("yz_user")?.value || "user-li";
+    const userId = jar.get("yz_user")?.value || null;
+    if (!userId) return { mode, userId: null as string | null, center: null, centers: [] as { code: string; name: string; accessMode?: string }[], accountKind: null as string | null, accessMode: null, multiCenter: true };
     const code = jar.get("yz_center")?.value;
     const center = code ? await prisma.center.findUnique({ where: { code } }) : null;
     const centers = await listEnterableCenters(userId).catch(() => []);

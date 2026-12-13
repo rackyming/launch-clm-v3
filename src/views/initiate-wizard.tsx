@@ -27,6 +27,28 @@ export function InitiateWizard({ contractId, counterparties, initialFields }: { 
       const res = await fetch("/api/v3/contracts/import-oa", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ oaNo }) });
       const json = await res.json();
       if (!json.ok) return setMsg(json.error?.message || "导入失败");
+      if (json.data.requireCounterparty) {
+        if (!party) return setMsg("降级后必须选择相对方，再重新抽取");
+        const created = await fetch("/api/v3/contracts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: name || json.data.prefill?.name || `OA ${oaNo}`,
+            categoryL1: "销售",
+            categoryL2: "产品与服务销售合同",
+            counterpartyId: party,
+            pricingMode: "FIXED",
+            mode: "oa",
+            oaNo,
+            bodyText: `商机号 ${oaNo}\n`,
+          }),
+        });
+        const body = await created.json();
+        if (!body.ok) return setMsg(body.error?.message || "创建失败");
+        setId(body.data.contractId);
+        setMsg(json.data.reason || "已按所选相对方建立草稿，请重新抽取");
+        return;
+      }
       setId(json.data.contractId);
       setMsg(json.data.reason || "已建立草稿");
       return;

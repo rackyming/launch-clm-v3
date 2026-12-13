@@ -42,6 +42,7 @@ const taskContractSelect = {
   categoryL1: true,
   categoryL2: true,
   owner: { select: { name: true } },
+  department: { select: { name: true } },
   parties: { select: { counterparty: { select: { name: true } } } },
   risks: { select: { level: true, status: true, aiIncomplete: true } },
   tasks: { select: { assigneeId: true } },
@@ -395,6 +396,7 @@ export async function ledger(userId: string) {
       low: view.low,
       urgent: view.urgent,
       categoryL1: view.categoryL1,
+      departmentName: "department" in row && row.department && typeof row.department === "object" && "name" in row.department ? String(row.department.name) : "",
     };
   });
 }
@@ -413,55 +415,52 @@ export async function dashboardBundle(userId: string) {
   const visibleIds = visible.map((contract) => contract.id);
   const idFilter = visibleIds.length ? visibleIds : ["__none__"];
   const [risks, signals, rules, candidates, backtests, imports, alerts, audits, configs, handovers, syncs, snapshots] = await Promise.all([
-    centerWhere ? prisma.riskItem.findMany({ where: { contractId: { in: idFilter } } }) : prisma.riskItem.findMany(),
-    centerWhere
-      ? prisma.formalitySignal.findMany({ where: { contractId: { in: idFilter } }, orderBy: { createdAt: "desc" } })
-      : prisma.formalitySignal.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.riskItem.findMany({ where: { contractId: { in: idFilter } } }),
+    prisma.formalitySignal.findMany({ where: { contractId: { in: idFilter } }, orderBy: { createdAt: "desc" } }),
     prisma.ruleDef.findMany({ orderBy: { code: "asc" } }),
     prisma.ruleCandidate.findMany(),
     prisma.ruleBacktest.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.importBatch.findMany({ include: { items: true }, orderBy: { createdAt: "desc" } }),
-    centerWhere
-      ? prisma.monitoringAlert.findMany({ where: { contractId: { in: idFilter } }, include: { counterparty: true } })
-      : prisma.monitoringAlert.findMany({ include: { counterparty: true } }),
-    centerWhere
-      ? prisma.auditEvent.findMany({
-          where: {
-            OR: [{ objectId: { in: idFilter } }, { actorId: userId }],
-          },
-          orderBy: { createdAt: "desc" },
-          take: 40,
-        })
-      : prisma.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
+    prisma.monitoringAlert.findMany({
+      where: { OR: [{ contractId: { in: idFilter } }, { counterparty: { parties: { some: { contractId: { in: idFilter } } } } }] },
+      include: { counterparty: true },
+    }),
+    prisma.auditEvent.findMany({
+      where: { OR: [{ objectId: { in: idFilter } }, { actorId: userId }] },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+    }),
     prisma.integrationConfig.findMany(),
     prisma.handover.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.orgSyncLog.findMany({ orderBy: { createdAt: "desc" } }),
-    centerWhere
-      ? prisma.creditSnapshot.findMany({ where: { contractId: { in: idFilter } }, include: { counterparty: true }, orderBy: { createdAt: "desc" } })
-      : prisma.creditSnapshot.findMany({ include: { counterparty: true }, orderBy: { createdAt: "desc" } }),
+    prisma.creditSnapshot.findMany({
+      where: { OR: [{ contractId: { in: idFilter } }, { counterparty: { parties: { some: { contractId: { in: idFilter } } } } }] },
+      include: { counterparty: true },
+      orderBy: { createdAt: "desc" },
+    }),
   ]);
   const visibleSet = new Set(visibleIds);
-  const scopedImports = centerWhere
-    ? imports
-        .map((batch) => ({ ...batch, items: batch.items.filter((item) => !item.contractId || visibleSet.has(item.contractId)) }))
-        .filter((batch) => batch.createdBy === userId || batch.items.length > 0)
-    : imports;
-  const scopedHandovers = centerWhere
-    ? handovers.filter((item) => {
-        try {
-          const ids = JSON.parse(item.contractIds) as unknown;
-          return Array.isArray(ids) && ids.every((id) => typeof id === "string" && visibleSet.has(id));
-        } catch {
-          return false;
-        }
-      })
-    : handovers;
+  const redact = actor.roleCode === "ROLE-12" && actor.accountKind !== "SUPER_ADMIN";
+  const scopedRisks = redact ? risks.map((risk) => ({ ...risk, detail: "【无正文权】", suggestion: null })) : risks;
+  const scopedSignals = redact ? signals.map((signal) => ({ ...signal, userName: "已脱敏", note: "" })) : signals;
+  const scopedImports = imports
+    .map((batch) => ({ ...batch, items: batch.items.filter((item) => !item.contractId || visibleSet.has(item.contractId)) }))
+    .filter((batch) => batch.createdBy === userId || batch.items.length > 0 || actor.accountKind === "SUPER_ADMIN");
+  const scopedHandovers = handovers.filter((item) => {
+    if (actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-11") return true;
+    try {
+      const ids = JSON.parse(item.contractIds) as unknown;
+      return Array.isArray(ids) && ids.every((id) => typeof id === "string" && visibleSet.has(id));
+    } catch {
+      return false;
+    }
+  });
   return {
     actor,
     centerWide: options.centerWide,
     contracts: visible,
-    risks,
-    signals,
+    risks: scopedRisks,
+    signals: scopedSignals,
     rules,
     candidates,
     backtests,

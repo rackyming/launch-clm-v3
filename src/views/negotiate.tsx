@@ -1,10 +1,11 @@
 import { JsonForm } from "@/components/client";
+import { DrillHeader } from "@/components/drill-header";
 import { contractDetail } from "@/server/queries";
 import { Denied } from "./initiate";
 
-const tone: Record<string, string> = { HIGH: "border-red-300 bg-red-50", MID: "border-amber-300 bg-amber-50", LOW: "border-emerald-200 bg-emerald-50" };
+const tone: Record<string, string> = { HIGH: "border-danger-line", MID: "border-warn-line", LOW: "border-ok-line" };
 
-export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: string }) {
+export async function Compare({ userId, id, back, reviewers = [] }: { userId: string; id: string; back?: string; reviewers?: { id: string; name: string; title: string }[] }) {
   const detail = await contractDetail(userId, id);
   if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
@@ -12,8 +13,7 @@ export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: s
   return (
     <div className="space-y-3">
       <div>
-        <div className="text-xs font-semibold text-action">M-07 / M-08 对外清洁版 · 回传条款级比对</div>
-        <h1 className="text-lg font-semibold">{contract.name}</h1>
+        <DrillHeader eyebrow="M-07 回传比对" title={contract.name} back={back || "/m/07"} />
         <p className="text-xs text-slate-500">{contract.contractNo} · 清洁版剔除修订、批注、风险意见与元数据。未关闭敞口进入终审。</p>
       </div>
       {exp ? (
@@ -28,7 +28,7 @@ export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: s
       ) : (
         <section className="card p-4">
           <h2 className="mb-2 text-sm font-semibold">一键清洁导出</h2>
-          <JsonForm url={`/api/v3/contracts/${id}/clean-export`} submitLabel="导出并提交法务复核" fields={[{ name: "reviewerId", label: "法务复核人", options: [{ value: "user-chen", label: "陈静 · 法务" }] }]} />
+          <JsonForm url={`/api/v3/contracts/${id}/clean-export`} submitLabel="导出并提交法务复核" fields={[{ name: "reviewerId", label: "法务复核人", options: reviewers.map((person) => ({ value: person.id, label: `${person.name} · ${person.title}` })) }]} />
         </section>
       )}
       <section className="card p-4">
@@ -41,7 +41,7 @@ export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: s
           {contract.diffs.map((diff) => (
             <div key={diff.id} className="mb-2 rounded-lg border border-slate-100 p-2 text-xs">
               <div className="font-semibold">第 {diff.clauseNo} 条 · {diff.changeType === "MODIFY" ? "修改" : diff.changeType === "DELETE" ? "删除" : "新增"}</div>
-              <div className={diff.riskLevel === "HIGH" ? "text-red-600" : "text-amber-700"}>{diff.riskLevel === "HIGH" ? "高" : diff.riskLevel === "MID" ? "中" : "低"} · {diff.status}</div>
+              <div className={diff.riskLevel === "HIGH" ? "text-danger" : "text-warn"}>{diff.riskLevel === "HIGH" ? "! 高" : diff.riskLevel === "MID" ? "中" : "低"} · {diff.status}</div>
             </div>
           ))}
         </section>
@@ -85,6 +85,26 @@ function Pane({ title, rows }: { title: string; rows: { id: string; no: string; 
   );
 }
 
-export async function CleanPage({ userId, id = "c-byd" }: { userId: string; id?: string }) {
-  return <Compare userId={userId} id={id} />;
+export async function CleanPage({ userId, id, back, reviewers = [] }: { userId: string; id: string; back?: string; reviewers?: { id: string; name: string; title: string }[] }) {
+  const detail = await contractDetail(userId, id);
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
+  const contract = detail.contract;
+  return (
+    <div className="space-y-3">
+      <DrillHeader eyebrow="M-08 对外清洁版" title={contract.name} back={back || "/m/08"} meta={contract.contractNo} />
+      <section className="card p-4 text-sm">
+        <h2 className="mb-2 font-semibold">清洁版记录</h2>
+        {contract.exports.map((row) => (
+          <div key={row.id} className="border-t border-line py-2">
+            <div>{row.fileName} · v{row.versionNo} · {row.status}</div>
+            <div className="text-xs text-muted">复核 {reviewers.find((person) => person.id === row.reviewerId)?.name || "待指定"}</div>
+          </div>
+        ))}
+        {!contract.exports.length ? <p className="text-muted">还没有清洁版。选择法务复核人后导出。</p> : null}
+        <div className="mt-3">
+          <JsonForm url={`/api/v3/contracts/${id}/clean-export`} submitLabel="导出清洁版" fields={[{ name: "reviewerId", label: "法务复核人", options: reviewers.map((person) => ({ value: person.id, label: `${person.name} · ${person.title}` })) }]} />
+        </div>
+      </section>
+    </div>
+  );
 }

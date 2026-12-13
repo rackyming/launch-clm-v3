@@ -43,7 +43,10 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
 
   if (joined === "auth/switch-center" && request.method === "POST" && mode === "demo" && !jar.get("yz_session")?.value) {
     try {
-      const userId = jar.get("yz_user")?.value || "user-li";
+      const userId = jar.get("yz_user")?.value;
+      if (!userId) {
+        return NextResponse.json({ ok: false, error: { code: "ERR-AUTH-003", message: "未登录" } }, { status: 401 });
+      }
       const switched = await switchCenterDemo(userId, String(body?.centerCode || ""));
       const response = NextResponse.json({ ok: true, data: switched });
       response.cookies.set("yz_center", switched.center.code, { path: "/", sameSite: "lax" });
@@ -56,14 +59,18 @@ async function run(request: Request, context: { params: Promise<{ path: string[]
     }
   }
 
-  let userId = "user-li";
+  let userId = "";
   let centerId: string | null = null;
   let accessMode: "MEMBER" | "READ" | "SWITCH" = "MEMBER";
   const token = jar.get("yz_session")?.value || null;
   const multiCenter = await isMultiCenterEnabled();
 
   if (mode === "demo") {
-    userId = jar.get("yz_user")?.value || "user-li";
+    const cookieUser = jar.get("yz_user")?.value;
+    if (!cookieUser && !isPublic(joined)) {
+      return NextResponse.json({ ok: false, error: { code: "ERR-AUTH-003", message: "未登录" } }, { status: 401 });
+    }
+    userId = cookieUser || "";
     const { prisma } = await import("@/server/db");
     const code = jar.get("yz_center")?.value;
     if (code) {

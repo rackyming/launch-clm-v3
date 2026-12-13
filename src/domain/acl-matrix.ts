@@ -73,11 +73,11 @@ export const ACL_SUBJECTS = [...ROLES.map((role) => role.code), "SUPER_ADMIN", "
 const ROLE_GRANTS: Record<string, GrantLists> = {
   "ROLE-01": {
     read: ["M-01", "M-02", "M-03", "M-07", "M-08", "M-11", "M-12", "M-13", "M-14"],
-    write: ["M-02", "M-07", "M-08", "M-11", "M-12"],
+    write: ["M-02", "M-07", "M-08", "M-11", "M-12", "M-13"],
   },
   "ROLE-02": {
     read: ["M-01", "M-02", "M-03", "M-04", "M-11", "M-12", "M-13", "M-14", "M-16"],
-    write: ["M-02", "M-12"],
+    write: ["M-02", "M-12", "M-13"],
     review: ["M-03", "M-04"],
   },
   "ROLE-03": {
@@ -86,11 +86,12 @@ const ROLE_GRANTS: Record<string, GrantLists> = {
   },
   "ROLE-04": {
     read: ["M-01", "M-03", "M-04", "M-13", "M-14", "M-15", "M-18"],
-    write: ["M-15"],
-    review: ["M-03", "M-04", "M-18"],
+    write: ["M-13", "M-15"],
+    review: ["M-03", "M-04", "M-13", "M-18"],
   },
   "ROLE-05": {
     read: ["M-01", "M-03", "M-04", "M-11", "M-13", "M-14", "M-15", "M-16"],
+    write: ["M-13"],
     review: ["M-03", "M-04", "M-11"],
   },
   "ROLE-06": {
@@ -112,6 +113,7 @@ const ROLE_GRANTS: Record<string, GrantLists> = {
   },
   "ROLE-10": {
     read: ["*"],
+    review: ["M-13"],
   },
   "ROLE-11": {
     read: ["M-01", "M-14", "M-16", "M-17", "M-18", "M-19", "M-20", "M-21", "M-22", "M-23", "M-24", "M-25"],

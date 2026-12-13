@@ -24,6 +24,7 @@ import {
   markRead,
   printSeal,
   publishRule,
+  signConfirm,
   registerReturn,
   registerSeal,
   reportRisk,
@@ -245,6 +246,9 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
   const { handleProduct } = await import("./product-routes");
   const upgraded = await handleProduct({ method: input.method, path, body, query: input.query, userId });
   if (upgraded !== undefined) return upgraded;
+  const { handleJourney } = await import("./journey");
+  const journey = await handleJourney({ method: input.method, path, body, query: input.query, userId });
+  if (journey !== undefined) return journey;
 
   const parts = path.split("/");
   if (input.method === "POST" && path === "contracts") return createContract(userId, body as never);
@@ -260,6 +264,7 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
   if (parts[0] === "contracts" && parts[2] === "signed-returns") return signedReturn(userId, parts[1], (body.pages as never) || []);
   if (parts[0] === "contracts" && parts[2] === "performance-plan") return confirmPlan(userId, parts[1], (body.itemIds as string[]) || []);
   if (parts[0] === "contracts" && parts[2] === "close") return closeContract(userId, parts[1]);
+  if (parts[0] === "contracts" && parts[2] === "sign-confirm") return signConfirm(userId, parts[1], String(body.note || ""));
   if (parts[0] === "risk" && parts[1] === "items" && parts[3] === "dispose") return disposeRisk(userId, parts[2], body as never);
   if (parts[0] === "risk" && parts[1] === "items" && parts[3] === "feedback") return feedbackRisk(userId, parts[2], body as never);
   if (parts[0] === "risk" && parts[1] === "packages" && parts[3] === "read") return markRead(userId, parts[2], String(body.nonHitId));
@@ -304,7 +309,7 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
     });
   }
   if (parts[0] === "seal" && parts[2] === "print") return printSeal(userId, parts[1], Number(body.copies || 2));
-  if (parts[0] === "seal" && parts[2] === "register") return registerSeal(userId, parts[1], String(body.note || "核验通过"));
+  if (parts[0] === "seal" && parts[2] === "register") return registerSeal(userId, parts[1], String(body.note || ""));
   if (parts[0] === "archives" && parts[2] === "accept") return acceptArchive(userId, parts[1], body as never);
   if (path === "finance/transactions") return addTxn(userId, body as never);
   if (path === "counterparty/due-diligence") return dueDiligence(userId, String(body.counterpartyId), body.contractId as string | undefined);

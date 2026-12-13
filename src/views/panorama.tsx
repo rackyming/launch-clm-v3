@@ -37,7 +37,8 @@ export async function Panorama({ userId, query, view }: { userId: string; query:
           </div>
           <div className="flex gap-2">
             <ModeToggle mode={mode} />
-            <Link className="btn btn-ghost" href="/m/01?board=workbench">我的待办</Link>
+            <Link className="btn btn-ghost" href="/m/01?board=workbench&view=fine&tab=todo">我的待审批</Link>
+            <Link className="btn btn-ghost" href="/m/05">待审批队列</Link>
           </div>
         </div>
       </div>

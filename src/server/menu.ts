@@ -5,6 +5,7 @@ import { prisma } from "./db";
 import { ApiError } from "./http";
 
 const DEFAULT_PANORAMA = "ROLE-04,ROLE-06,ROLE-10";
+const DEFAULT_HOME = "ROLE-06,ROLE-10";
 
 export async function panoramaRoleSet() {
   const raw = await cfg("dashboard.panorama.roles", DEFAULT_PANORAMA);
@@ -16,16 +17,21 @@ export function canOpenPanorama(roleCode: string, accountKind: string | null | u
   return roles.has(roleCode);
 }
 
-export function homeFor(roleCode: string, accountKind: string | null | undefined, roles: Set<string>) {
+export async function panoramaHomeSet() {
+  const raw = await cfg("dashboard.panorama.home", DEFAULT_HOME);
+  return new Set(raw.split(",").map((item) => item.trim()).filter(Boolean));
+}
+
+export function homeFor(roleCode: string, accountKind: string | null | undefined, homeRoles: Set<string>) {
   if (accountKind === "SUPER_ADMIN" || accountKind === "CENTER_ADMIN") return "panorama" as const;
-  if (roleCode === "ROLE-10" && roles.has("ROLE-10")) return "panorama" as const;
+  if (homeRoles.has(roleCode)) return "panorama" as const;
   return "workbench" as const;
 }
 
 export async function loadMenu(userId: string) {
   const actor = await loadActor(userId);
   const matrix = readAclMatrix(await cfg("acl.matrix", ""));
-  const roles = await panoramaRoleSet();
+  const [roles, homeRoles] = await Promise.all([panoramaRoleSet(), panoramaHomeSet()]);
   const modules = NAV_GROUPS.flatMap((group) =>
     group.items
       .map((item) => {
@@ -54,7 +60,7 @@ export async function loadMenu(userId: string) {
     roleCode: actor.roleCode,
     name: actor.name,
     title: actor.title,
-    home: homeFor(actor.roleCode, actor.accountKind, roles),
+    home: homeFor(actor.roleCode, actor.accountKind, homeRoles),
     panorama: canOpenPanorama(actor.roleCode, actor.accountKind, roles),
     modules,
     groups,

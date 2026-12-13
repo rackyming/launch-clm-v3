@@ -45,30 +45,45 @@ function Coarse({ board, current, shortcuts, mode }: { board: Awaited<ReturnType
   const totalRisk = board.riskDist.high + board.riskDist.mid + board.riskDist.low;
   if (board.variant === "config" && board.config) {
     return (
-      <div className="grid gap-3 md:grid-cols-4">
-        <Card href="/m/18" title="规则待复核" value={board.config.rules} />
-        <Card href="/m/23" title="导入批次" value={board.config.imports} />
-        <Card href="/m/24" title="人员交接" value={board.config.handovers} />
-        <Card href="/m/25" title="同步失败" value={board.config.syncFailures} />
+      <div className="space-y-3">
+        <div className="grid gap-3 md:grid-cols-4">
+          <Card href="/m/18?status=review" title="待我复核" value={board.config.pendingReview.length} spark={board.sparks.todayTodo} />
+          <Card href="/m/18" title="我提交待复核" value={board.config.minePending.length} spark={board.sparks.assigned} />
+          <Card href="/m/25?tab=ops" title="失败同步" value={board.config.failedSyncs.length} spark={board.sparks.urgentOverdue} />
+          <Card href="/m/25?tab=ops" title="降级告警" value={board.config.degraded} alert={board.config.degraded > 0} spark={board.sparks.highRisk} />
+        </div>
+        <section className="card p-4 text-sm">
+          <h2 className="mb-2 font-semibold">待我复核</h2>
+          {board.config.pendingReview.map((rule) => <Link key={rule.id} className="block" href="/m/18?status=review">{rule.code} {rule.question}</Link>)}
+          {!board.config.pendingReview.length ? <p className="text-muted">没有待你复核的规则。</p> : null}
+          <h2 className="mb-2 mt-3 font-semibold">我提交待复核</h2>
+          {board.config.minePending.map((rule) => <p key={rule.id}>{rule.code} · {rule.status}</p>)}
+          {board.config.failedSyncs.map((row) => <p key={row.id} className="text-muted">{row.summary}</p>)}
+        </section>
       </div>
     );
   }
   if (board.variant === "ops" && board.ops) {
     return (
       <div className="space-y-3">
-        <Card href="/m/25" title="配置变更审计" value={board.ops.configChanges} />
+        <div className="grid gap-3 md:grid-cols-3">
+          <Card href="/m/25" title="配置变更审计" value={board.ops.configChanges} spark={board.sparks.todayTodo} />
+          <Card href="/m/25?tab=ops" title="失败同步" value={board.ops.failedSyncs.length} spark={board.sparks.urgentOverdue} />
+          <Card href="/m/25?tab=ops" title="24h 降级" value={board.ops.degraded} alert={board.ops.degraded > 0} spark={board.sparks.highRisk} />
+        </div>
         {board.ops.syncs.length ? board.ops.syncs.map((row) => <p key={row.id} className="text-sm text-muted">{row.summary}</p>) : <p className="text-sm text-muted">暂无同步日志</p>}
+        {board.ops.failedSyncs.map((row) => <p key={row.id} className="text-sm text-warn">! {row.summary}</p>)}
       </div>
     );
   }
   return (
     <div className="space-y-3">
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-        <Card href={link({ tab: "todo" })} title="今日待办" value={k.todayTodo} spark={board.geo.spark} />
-        <Card href={link({ tab: "todo", sla: "overdue" })} title="加急 / 超期" value={k.urgentOverdue} alert spark={board.geo.spark} />
-        <Card href={link({ tab: "todo" })} title="指派给我的合同" value={k.assigned} spark={board.geo.spark} />
-        <Card href={link({ tab: "todo", risk: "HIGH" })} title="高风险待办" value={board.riskDist.high} alert={board.riskDist.high > 0} spark={board.geo.spark} />
-        <Card href={link({ tab: "done" })} title="本周已办" value={k.doneThisWeek} spark={board.geo.spark} />
+        <Card href={link({ tab: "todo" })} title="今日待办" value={k.todayTodo} spark={board.sparks.todayTodo} />
+        <Card href={link({ tab: "todo", sla: "overdue" })} title="加急 / 超期" value={k.urgentOverdue} alert spark={board.sparks.urgentOverdue} />
+        <Card href={link({ tab: "todo" })} title="指派给我的合同" value={k.assigned} spark={board.sparks.assigned} />
+        <Card href={link({ tab: "todo", risk: "HIGH" })} title="高风险待办" value={board.riskDist.high} alert={board.riskDist.high > 0} spark={board.sparks.highRisk} />
+        <Card href={link({ tab: "done" })} title="本周已办" value={k.doneThisWeek} spark={board.sparks.doneThisWeek} />
       </div>
       <section className="card p-4">
         <h2 className="mb-2 text-sm font-semibold">我经手的五段进度</h2>
