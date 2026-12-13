@@ -43,7 +43,7 @@ export function ModeToggle({ mode }: { mode: UiMode }) {
     <div className="inline-flex items-center gap-1 rounded-full border border-line bg-white p-1 shadow-sm" role="group" aria-label="图形化强模式与表格模式切换" data-testid="ui-mode-toggle">
       <button
         type="button"
-        className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === "visual" ? "bg-action text-white" : "text-slate-600 hover:bg-slate-50"}`}
+        className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === "visual" ? "border-b-2 border-brand bg-[#F3F4F6] text-ink" : "border-b-2 border-transparent text-slate-600 hover:bg-slate-50"}`}
         aria-pressed={mode === "visual"}
         disabled={busy}
         onClick={() => choose("visual")}
@@ -52,7 +52,7 @@ export function ModeToggle({ mode }: { mode: UiMode }) {
       </button>
       <button
         type="button"
-        className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === "table" ? "bg-navy text-white" : "text-slate-600 hover:bg-slate-50"}`}
+        className={`rounded-full px-3 py-1 text-xs font-semibold ${mode === "table" ? "border-b-2 border-brand bg-[#F3F4F6] text-ink" : "border-b-2 border-transparent text-slate-600 hover:bg-slate-50"}`}
         aria-pressed={mode === "table"}
         disabled={busy}
         onClick={() => choose("table")}

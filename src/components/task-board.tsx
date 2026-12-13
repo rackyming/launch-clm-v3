@@ -29,7 +29,7 @@ const URGENCY_BAR: Record<Urgency, string> = {
   overdue: "bg-red-500",
   urgent: "bg-orange-500",
   soon: "bg-amber-400",
-  normal: "bg-action",
+  normal: "bg-ok",
 };
 
 export function TaskBoard({ tasks }: { tasks: BoardTask[] }) {

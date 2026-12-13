@@ -68,6 +68,9 @@ export async function createContract(userId: string, input: {
   urgent?: boolean;
   urgentReason?: string;
   requestId?: string;
+  mode?: string;
+  oaNo?: string;
+  templateId?: string;
 }) {
   const actor = await loadActor(userId);
   if (actor.roleCode !== "ROLE-01" && actor.roleCode !== "ROLE-02") throw new ApiError("ERR-AUTH-003", 403, "仅经办人或业务负责人可发起");
@@ -114,7 +117,8 @@ export async function createContract(userId: string, input: {
       status: "DRAFT",
       currentNode: "NODE-01",
       businessLine: line,
-      background: "经办人新建。交易背景待字段确认时补齐。",
+      background: input.mode === "oa" ? `OA/商机导入 ${input.oaNo || ""}。适配器不可用时转手工。` : input.mode === "template" ? `模板发起 ${input.templateId || ""}` : "经办人新建。交易背景待字段确认时补齐。",
+      projectRef: input.oaNo || input.templateId || null,
       bodyText,
       parties: { create: { id: rid("pty"), counterpartyId: party.id, roleName: "相对方" } },
     },
@@ -164,6 +168,30 @@ export async function confirmFields(userId: string, contractId: string, fields: 
     });
   }
   const all = await prisma.contractField.findMany({ where: { contractId } });
+  const { usesInitiateSchema } = await import("@/domain/initiate-fields");
+  if (usesInitiateSchema(all.map((field) => field.key))) {
+    const map = Object.fromEntries(all.map((field) => [field.key, field.value]));
+    const amount = Number(String(map.amount || "").replace(/,/g, ""));
+    const penalty = Number(String(map.penaltyRatio || "").replace("%", ""));
+    await prisma.contract.update({
+      where: { id: contractId },
+      data: {
+        ...(map.contractName ? { name: map.contractName } : {}),
+        ...(Number.isFinite(amount) ? { originalAmount: amount } : {}),
+        currency: String(map.currencyTax || "").includes("USD") ? "USD" : "CNY",
+        ...(Number.isFinite(penalty) ? { penaltyRatio: penalty } : {}),
+        paymentMethod: map.payMethod || null,
+        settleCycle: map.settleCycle || null,
+        deliveryPlace: map.deliveryPlace || null,
+        projectRef: map.projectRef || null,
+        disputeClause: map.dispute || null,
+        signedDate: map.signDate || null,
+        effectiveDate: map.effectiveDate || "双方签章之日",
+        expiryDate: map.expiryDate || null,
+        warrantyLabel: map.warranty || null,
+      },
+    });
+  }
   const pending = all.filter((f) => !f.confirmed).length;
   await audit(actor.id, "contract.fields_confirm", "contract", contractId, `待确认 ${pending}`);
   return { pending, total: all.length };
@@ -247,6 +275,11 @@ export async function submitContract(userId: string, contractId: string) {
   if (!["DRAFT", "FIELD_CONFIRMING", "RETURNED"].includes(contract.status)) {
     throw new ApiError("ERR-VERSION-001", 409, "当前状态不可再次提交");
   }
+  const { missingInitiateFields, usesInitiateSchema } = await import("@/domain/initiate-fields");
+  if (usesInitiateSchema(contract.fields.map((field) => field.key))) {
+    const missing = missingInitiateFields(contract.fields, "", contract.categoryL1);
+    if (missing.length) throw new ApiError("ERR-FIELD-001", 422, missing.join("、"));
+  }
   if (contract.fields.length < 18 || contract.fields.some((f) => !f.confirmed)) {
     throw new ApiError("ERR-DIFF-001", 400, "18 个关键字段尚未全部确认");
   }
@@ -275,7 +308,14 @@ export async function submitContract(userId: string, contractId: string) {
     k1: k1.eligible ? k1 : null,
   });
   if (!planResult.ok) throw new ApiError(planResult.error.code, 400, planResult.error.message);
-  const plan = planResult.data;
+  let plan = planResult.data;
+  const amountBands = await prisma.routeConfig.findMany({ where: { line: "AMOUNT", status: "PUBLISHED" } });
+  if (amountBands.length) {
+    const { applyAmountBands } = await import("./rules-admin");
+    const applied = applyAmountBands(plan, amountBands);
+    if (!applied) throw new ApiError("ERR-ROUTE-001", 422, "金额未落入已发布档位");
+    plan = applied;
+  }
   const party = contract.parties[0]?.counterparty;
   const review = await llmReview(contract.bodyText);
   const screened = screenContract(
@@ -300,7 +340,11 @@ export async function submitContract(userId: string, contractId: string) {
     },
     review,
   );
-  const blocked = screened.findings.some((f) => f.level === "BLOCK");
+  const publishedRules = await prisma.ruleDef.findMany({ where: { status: "PUBLISHED" } });
+  const findings = publishedRules.length
+    ? screened.findings.filter((finding) => publishedRules.some((rule) => rule.enabled && rule.code === finding.ruleCode))
+    : screened.findings;
+  const blocked = findings.some((f) => f.level === "BLOCK");
   const from = contract.status === "RETURNED" ? "RETURNED" : "FIELD_CONFIRMING";
   const entered = contract.status === "RETURNED" ? transition(from, "RESUBMIT") : transition(from, "SUBMIT");
   const afterScreen = blocked ? transition("SCREENING", "BLOCK") : transition("SCREENING", "SCREEN_DONE");
@@ -346,7 +390,7 @@ export async function submitContract(userId: string, contractId: string) {
           dueAt: new Date(Date.now() + 2 * 86400000),
         },
       });
-      const hits = screened.findings.filter((f) => f.level !== "BLOCK");
+      const hits = findings.filter((f) => f.level !== "BLOCK");
       if (hits.length) {
         await prisma.riskItem.createMany({
           data: hits.map((hit) => ({
@@ -389,11 +433,13 @@ export async function submitContract(userId: string, contractId: string) {
       simpleChannel: plan.countersignMode === "SIMPLE",
       routeJson: JSON.stringify(plan),
       k1Json: JSON.stringify(k1),
-      aiIncomplete: screened.findings.some((f) => f.aiIncomplete) || review.degraded,
+      aiIncomplete: findings.some((f) => f.aiIncomplete) || review.degraded,
+      ruleVersion: publishedRules.length ? Math.max(...publishedRules.map((rule) => rule.version)) : null,
+      routeVersion: amountBands.length ? Math.max(...amountBands.map((band) => band.version)) : null,
     },
   });
   await audit(actor.id, "contract.submit", "contract", contractId, blocked ? "BLOCK" : plan.nodes.join(" → "));
-  return { instanceId, contractNo: contract.contractNo, status: blocked ? "RETURNED" : "COUNTERSIGNING", plan, findings: screened.findings.length, degraded: review.degraded };
+  return { instanceId, contractNo: contract.contractNo, status: blocked ? "RETURNED" : "COUNTERSIGNING", plan, findings: findings.length, degraded: review.degraded };
 }
 
 export async function disposeRisk(userId: string, riskId: string, input: { action: string; reason: string; batch?: boolean }) {
@@ -435,7 +481,7 @@ export async function feedbackRisk(userId: string, riskId: string, input: { type
   const actor = await loadActor(userId);
   const item = await prisma.riskItem.findUnique({ where: { id: riskId }, include: { package: true } });
   if (!item?.package || item.package.assigneeId !== actor.id) throw new ApiError("ERR-AUTH-001");
-  if (input.type === "FALSE_POSITIVE" && !normalizeReason(input.fpReason)) throw new ApiError("ERR-LEARN-001", 400, "误报必须选择原因");
+  if (input.type === "FALSE_POSITIVE" && normalizeReason(input.fpReason).length < 5) throw new ApiError("ERR-LEARN-001", 400, "误报原因至少 5 个字");
   await prisma.aiFeedback.create({
     data: { id: rid("fb"), riskItemId: riskId, userId: actor.id, type: input.type, rewrite: input.rewrite, fpReason: input.fpReason },
   });
@@ -707,6 +753,8 @@ export async function dingtalkCallback(input: { cardId: string; action: "AGREE" 
   }
   const card = await prisma.dingtalkCard.findUnique({ where: { id: input.cardId } });
   if (!card) throw new ApiError("ERR-AUTH-003", 404, "决策卡不存在");
+  if (!["OPEN", "NEED_H5"].includes(card.status)) return { needH5: false, idempotent: true, status: card.status };
+  if (Date.now() - card.createdAt.getTime() > 7 * 86400000) throw new ApiError("ERR-AUTH-003", 401, "决策卡已过期");
   if (input.action === "OPEN" || input.action === "AGREE") {
     const session = await prisma.readSession.findUnique({ where: { id: `read_${card.contractId}_${card.userId}` } });
     const read = checkReadGate({ elapsedMs: session?.elapsedMs ?? 0, requiredMs: await minReadMs(), contextExpanded: !!session?.contextExpanded });
@@ -1034,9 +1082,9 @@ export async function disposeAlert(userId: string, alertId: string, input: { sta
 export async function reviewRule(userId: string, ruleId: string, decision: "APPROVE" | "REJECT", comment: string) {
   const actor = await loadActor(userId);
   const rule = await prisma.ruleDef.findUnique({ where: { id: ruleId } });
-  if (!rule) throw new ApiError("ERR-RULE-001", 404);
-  if (rule.submittedBy === actor.id) throw new ApiError("ERR-RULE-003", 400, "提交人不能复核自己");
-  if (!["ROLE-04", "ROLE-05", "ROLE-11"].includes(actor.roleCode)) throw new ApiError("ERR-AUTH-003");
+  if (!rule) throw new ApiError("ERR-RULE-001", 404, "规则不存在");
+  if (rule.submittedBy === actor.id || rule.draftedBy === actor.id) throw new ApiError("ERR-RULE-001", 403, "起草人与复核人不能为同一账号");
+  if (actor.roleCode !== "ROLE-04" && actor.accountKind !== "SUPER_ADMIN") throw new ApiError("ERR-AUTH-003");
   await prisma.ruleDef.update({ where: { id: ruleId }, data: { status: decision === "APPROVE" ? "REVIEWED" : "DRAFT", reviewedBy: actor.id } });
   await audit(actor.id, "rule.review", "rule", ruleId, comment || decision);
   return { status: decision === "APPROVE" ? "REVIEWED" : "DRAFT" };

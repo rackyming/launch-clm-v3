@@ -45,6 +45,7 @@ model User {
   homeCenterId     String?
   homeCenter       Center?   @relation("UserHome", fields: [homeCenterId], references: [id])
   uiMode           String?
+  zoom             String?
   owned            Contract[] @relation("Owner")
   sessions         Session[]
   centerAccesses   CenterUserAccess[]
@@ -114,6 +115,13 @@ model Contract {
   aiIncomplete     Boolean  @default(false)
   routeJson        String   @default("{}")
   k1Json           String   @default("{}")
+  ruleVersion      Int?
+  routeVersion     Int?
+  penaltyRatio     Float?
+  paymentMethod    String?
+  settleCycle      String?
+  deliveryPlace    String?
+  projectRef       String?
   finalCode        String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -258,6 +266,8 @@ model RiskItem {
   disposeBy     String?
   feedback      String?
   feedbackNote  String?
+  revision      Int         @default(0)
+  draftJson     String?
 }
 
 model NonHitItem {
@@ -318,6 +328,8 @@ model RuleDef {
   basis       String?
   submittedBy String?
   reviewedBy  String?
+  draftedBy   String?
+  pendingEnabled Boolean?
 }
 
 model RuleCandidate {
@@ -351,12 +363,19 @@ model MatrixBinding {
 }
 
 model RouteConfig {
-  id        String @id
-  line      String
-  tier      String
-  nodesJson String
-  version   Int    @default(1)
-  status    String @default("PUBLISHED")
+  id          String  @id
+  line        String
+  tier        String
+  nodesJson   String
+  version     Int     @default(1)
+  status      String  @default("PUBLISHED")
+  minAmount   Float?
+  maxAmount   Float?
+  days        Int?
+  label       String?
+  draftedBy   String?
+  submittedBy String?
+  reviewedBy  String?
 }
 
 model FormalitySignal {
@@ -642,6 +661,24 @@ model AuditEvent {
   objectId   String
   detail     String
   createdAt  DateTime @default(now())
+  category   String   @default("OTHER")
+  result     String   @default("SUCCESS")
+  actorRole  String?
+  actorKind  String?
+  centerId   String?
+  ip         String?
+  userAgent  String?
+  reason     String?
+  beforeJson String?
+  afterJson  String?
+  requestId  String?
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([category, createdAt])
+  @@index([result, createdAt])
+  @@index([objectType, objectId])
+  @@index([centerId, createdAt])
 }
 
 model NotificationEvent {

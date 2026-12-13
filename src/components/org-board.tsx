@@ -24,6 +24,7 @@ export function OrgBoard({
   canEditMatrix,
   canEditDept,
   syncSummary,
+  matrixVersion = 0,
 }: {
   departments: DeptCard[];
   users: Member[];
@@ -32,8 +33,9 @@ export function OrgBoard({
   canEditMatrix: boolean;
   canEditDept: boolean;
   syncSummary: string;
+  matrixVersion?: number;
 }) {
-  const [role, setRole] = useState(actorRole || "ROLE-04");
+  const [role, setRole] = useState(actorRole && actorRole !== "NONE" ? actorRole : "ROLE-01");
   const [deptModes, setDeptModes] = useState<Record<string, "oa" | "manual">>(
     Object.fromEntries(departments.map((dept) => [dept.id, dept.mode])),
   );
@@ -96,7 +98,7 @@ export function OrgBoard({
                 <ul className="mt-3 flex flex-wrap gap-2">
                   {members.map((member) => (
                     <li key={member.id}>
-                      <button type="button" className={`flex items-center gap-2 rounded-full border px-2 py-1 text-left ${role === member.roleCode ? "border-action bg-blue-50" : "border-slate-200"}`} onClick={() => setRole(member.roleCode)}>
+                      <button type="button" className={`flex items-center gap-2 rounded-full border px-2 py-1 text-left ${role === member.roleCode ? "border-action bg-brand-tint" : "border-slate-200"}`} onClick={() => setRole(member.roleCode)}>
                         <Avatar name={member.name} size={28} />
                         <span>
                           <span className="block text-sm font-medium">{member.name}</span>
@@ -146,7 +148,7 @@ export function OrgBoard({
         <p className="mb-3 text-xs text-slate-500">审计只读。配置和运维可以进矩阵，但审、批两列保持锁定。</p>
         <div className="flex flex-wrap gap-2">
           {governance.map((item) => (
-            <button key={item.code} type="button" className={`rounded-xl border px-3 py-2 text-left ${role === item.code ? "border-action bg-blue-50" : "border-slate-200"}`} onClick={() => setRole(item.code)}>
+            <button key={item.code} type="button" className={`rounded-xl border px-3 py-2 text-left ${role === item.code ? "border-action bg-brand-tint" : "border-slate-200"}`} onClick={() => setRole(item.code)}>
               <div className="text-sm font-semibold">{item.name}</div>
               <div className="mt-1 flex -space-x-1">
                 {item.members.map((member) => <Avatar key={member.id} name={member.name} size={24} />)}
@@ -155,7 +157,7 @@ export function OrgBoard({
           ))}
         </div>
       </section>
-      <Matrix initial={matrix} initialRole={actorRole} canEdit={canEditMatrix} variant="visual" role={role} onRoleChange={setRole} />
+      <Matrix initial={matrix} initialRole={role} canEdit={canEditMatrix} variant="visual" role={role} onRoleChange={setRole} version={matrixVersion} />
     </div>
   );
 }

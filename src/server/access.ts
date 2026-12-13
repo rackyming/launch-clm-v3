@@ -7,18 +7,25 @@ import { prisma } from "./db";
 import { ApiError } from "./http";
 import { NO_CENTER } from "./request-context";
 
-export async function loadActor(userId: string): Promise<Actor & { name: string; title: string; email: string }> {
+export async function loadActor(userId: string): Promise<Actor & { name: string; title: string; email: string; homeCenterId: string | null }> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || !user.active) throw new ApiError("ERR-AUTH-003", 401, "用户不存在或已停用");
+  let roleCode = user.roleCode;
+  if ((user.accountKind === "SUPER_ADMIN" || user.accountKind === "CENTER_ADMIN") && roleCode !== "NONE") {
+    await prisma.user.update({ where: { id: user.id }, data: { roleCode: "NONE" } });
+    roleCode = "NONE";
+  }
   return {
     id: user.id,
-    roleCode: user.roleCode as RoleCode,
+    roleCode: roleCode as RoleCode,
     departmentId: user.departmentId,
     legalEntityId: user.legalEntityId,
     bodyGrantUntil: user.bodyGrantUntil,
+    accountKind: user.accountKind,
     name: user.name,
     title: user.title,
     email: user.email,
+    homeCenterId: user.homeCenterId,
   };
 }
 

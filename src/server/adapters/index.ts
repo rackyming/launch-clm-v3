@@ -1,4 +1,5 @@
-import { FIELD_DEFS, OUR_COMPANY } from "@/domain/catalog";
+import { OUR_COMPANY } from "@/domain/catalog";
+import { INITIATE_FIELDS } from "@/domain/initiate-fields";
 import type { LlmReview } from "@/domain/rules";
 
 export interface ExtractedField {
@@ -94,30 +95,33 @@ export async function llmReview(text: string): Promise<LlmReview & { provider: s
 
 function localExtract(text: string): ExtractedField[] {
   const amount = text.match(/¥?\s?([0-9][0-9,]{2,})/)?.[1]?.replace(/,/g, "") ?? "";
+  const penalty = text.match(/违约金[^。\n]{0,12}?(\d+(?:\.\d+)?)\s*%/)?.[1] || "";
   const values: Record<string, string> = {
-    contractName: text.split("\n")[0]?.slice(0, 80) || "未命名合同",
-    categoryL1: /采购/.test(text) ? "采购" : /租赁/.test(text) ? "租赁" : /战略/.test(text) ? "战略合作" : /投资|借款|担保/.test(text) ? "投融资" : "销售",
-    categoryL2: /框架/.test(text) ? "产品与服务销售合同" : /维保|补充/.test(text) ? "合同补充协议" : "产品与服务销售合同",
+    contractName: text.split("\n")[0]?.slice(0, 80) || "",
+    contractType: /框架/.test(text) ? "采购框架" : /维保|补充/.test(text) ? "补充协议" : /采购/.test(text) ? "采购" : "销售",
     ourEntity: OUR_COMPANY,
     counterparty: text.match(/甲方（买方）[：:]([^\n，。]+)/)?.[1]?.trim() || text.match(/相对方[：:]([^\n]+)/)?.[1]?.trim() || "",
     uscc: text.match(/[0-9A-Z]{18}/)?.[0] || "",
-    pricingMode: /预估上限|框架/.test(text) ? "框架" : /分成/.test(text) ? "分成" : "固定金额",
-    amount: amount,
-    currency: /美元|USD/.test(text) ? "USD" : "CNY",
-    tax: /13%/.test(text) ? "硬件 13%；软件/服务 6%" : "",
-    prepay: /不设预付款|无预付款/.test(text) ? "无预付款" : "见付款条款",
-    payPlan: text.match(/付款[^。\n]{0,40}/)?.[0] || "",
-    deliveryPlan: text.match(/交付[^。\n]{0,40}/)?.[0] || "",
+    amount,
+    currencyTax: /美元|USD/.test(text) ? "USD" : /13%/.test(text) ? "CNY / 13%" : "CNY",
+    payMethod: text.match(/付款[^。\n]{0,40}/)?.[0] || "",
+    settleCycle: text.match(/(\d+\s*日)/)?.[1] || "",
     signDate: "",
-    effective: /签章之日起生效/.test(text) ? "双方签章之日起生效" : "",
-    expiry: text.match(/20\d{2}[-年]\d{1,2}[-月]\d{1,2}日?/)?.[0] || "",
+    effectiveDate: /签章之日起生效/.test(text) ? "双方签章之日" : "",
+    expiryDate: text.match(/20\d{2}[-年]\d{1,2}[-月]\d{1,2}日?/)?.[0] || "",
     warranty: text.match(/质保[^。\n]{0,30}/)?.[0] || "",
+    penaltyRatio: penalty ? `${penalty}%` : "",
     dispute: text.match(/争议[^。\n]{0,40}/)?.[0] || "",
+    deliveryPlace: text.match(/交付地点[：:]([^\n]+)/)?.[1]?.trim() || "",
+    department: "",
+    projectRef: text.match(/商机号\s*([A-Za-z0-9-]+)/)?.[1] || "",
   };
-  return FIELD_DEFS.map((field) => ({
-    ...field,
+  return INITIATE_FIELDS.map((field) => ({
+    key: field.key,
+    label: field.label,
+    seq: field.seq,
     value: values[field.key] || "",
-    confidence: values[field.key] ? 0.86 : 0.42,
+    confidence: values[field.key] ? (field.key === "penaltyRatio" ? 0.72 : 0.93) : 0.42,
   }));
 }
 

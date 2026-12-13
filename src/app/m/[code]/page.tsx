@@ -1,46 +1,80 @@
-import { redirect } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
+import { moduleCodeOf } from "@/domain/menu-model";
+import { ApiError } from "@/server/http";
+import { assertModuleRead, loadMenu } from "@/server/menu";
 import { resolvePageAuth } from "@/server/page-auth";
-import { Workbench } from "@/views/workbench";
-import { Initiate } from "@/views/initiate";
+import { getZoom } from "@/server/ui-mode";
+import { prisma } from "@/server/db";
+import { ModuleDrillView } from "@/components/module-drill-view";
+import { AuditDesk } from "@/views/audit-desk";
+import { InitiateWizard } from "@/views/initiate-wizard";
+import { Panorama } from "@/views/panorama";
+import { PersonalBoard } from "@/views/personal-board";
 import { ReviewDesk } from "@/views/review";
 import { Decision } from "@/views/decide";
 import { Compare } from "@/views/negotiate";
-import { Archive, Counterparties, Detail, Efficiency, Formality, Handover, Imports, Learning, Ops, Org, Performance, Reports, RiskLedger, Routes, Rules, Seal, Search, Whitelist } from "@/views/ops";
+import { Archive, Counterparties, Detail, Efficiency, Formality, Handover, Imports, Learning, Org, Performance, Reports, RiskLedger, Routes, Rules, Seal, Search, Whitelist } from "@/views/ops";
 
 export const dynamic = "force-dynamic";
 
-export default async function ModulePage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<{ id?: string; q?: string }> }) {
+export default async function ModulePage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const { code } = await params;
   const query = await searchParams;
   const auth = await resolvePageAuth();
   if (!auth.userId) redirect("/login");
   const userId = auth.userId;
+  const padded = code.padStart(2, "0");
+  try {
+    await assertModuleRead(userId, moduleCodeOf(padded), `/m/${padded}`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) forbidden();
+    throw error;
+  }
+  const menu = await loadMenu(userId);
+  const view = await getZoom(userId, query.view);
   const id = query.id;
-  if (code === "01") return <Workbench userId={userId} />;
-  if (code === "02") return <Initiate userId={userId} id={id || "c-weichai"} />;
-  if (code === "03") return <Detail userId={userId} id={id || "c-byd"} />;
-  if (code === "04") return <ReviewDesk userId={userId} id={id || "c-byd"} />;
-  if (code === "05") return <Decision userId={userId} id={id || "c-byd"} />;
-  if (code === "06") return <Phones />;
-  if (code === "07" || code === "08") return <Compare userId={userId} id={id || "c-byd"} />;
-  if (code === "09") return <Seal userId={userId} />;
-  if (code === "10") return <Archive userId={userId} />;
-  if (code === "11") return <Performance userId={userId} id={id || "c-dealer"} />;
-  if (code === "12") return <Reports userId={userId} />;
-  if (code === "13") return <Counterparties userId={userId} />;
-  if (code === "14") return <Search userId={userId} q={query.q || ""} />;
-  if (code === "15") return <RiskLedger userId={userId} />;
-  if (code === "16") return <Efficiency userId={userId} />;
-  if (code === "17") return <Formality userId={userId} />;
-  if (code === "18") return <Rules userId={userId} />;
-  if (code === "19") return <Learning userId={userId} />;
-  if (code === "20") return <Routes userId={userId} />;
-  if (code === "21") return <Org userId={userId} />;
-  if (code === "22") return <Whitelist userId={userId} />;
-  if (code === "23") return <Imports userId={userId} />;
-  if (code === "24") return <Handover userId={userId} />;
-  if (code === "25") return <Ops userId={userId} />;
-  return <Workbench userId={userId} />;
+  if (padded === "01") {
+    if ((query.board || menu.home) === "panorama") {
+      if (!menu.panorama) forbidden();
+      return <Panorama userId={userId} query={query} view={view} />;
+    }
+    return <PersonalBoard userId={userId} query={query} view={view} panorama={menu.panorama} />;
+  }
+  const parties = padded === "02" ? await prisma.counterparty.findMany({ take: 40, select: { id: true, name: true } }) : [];
+  const body = moduleBody(padded, userId, id, query, parties);
+  return (
+    <>
+      <ModuleDrillView userId={userId} code={padded} query={query} />
+      {query.drill ? null : body}
+    </>
+  );
+}
+
+function moduleBody(padded: string, userId: string, id: string | undefined, query: Record<string, string | undefined>, parties: { id: string; name: string }[]) {
+  if (padded === "02") return <InitiateWizard contractId={id} counterparties={parties} initialFields={[]} />;
+  if (padded === "03") return <Detail userId={userId} id={id || "c-byd"} />;
+  if (padded === "04") return <ReviewDesk userId={userId} id={id || "c-byd"} />;
+  if (padded === "05") return <Decision userId={userId} id={id || "c-byd"} />;
+  if (padded === "06") return <Phones />;
+  if (padded === "07" || padded === "08") return <Compare userId={userId} id={id || "c-byd"} />;
+  if (padded === "09") return <Seal userId={userId} />;
+  if (padded === "10") return <Archive userId={userId} />;
+  if (padded === "11") return <Performance userId={userId} id={id || "c-dealer"} />;
+  if (padded === "12") return <Reports userId={userId} />;
+  if (padded === "13") return <Counterparties userId={userId} />;
+  if (padded === "14") return <Search userId={userId} q={query.q || ""} />;
+  if (padded === "15") return <RiskLedger userId={userId} />;
+  if (padded === "16") return <Efficiency userId={userId} />;
+  if (padded === "17") return <Formality userId={userId} />;
+  if (padded === "18") return <Rules userId={userId} />;
+  if (padded === "19") return <Learning userId={userId} />;
+  if (padded === "20") return <Routes userId={userId} />;
+  if (padded === "21") return <Org userId={userId} />;
+  if (padded === "22") return <Whitelist userId={userId} />;
+  if (padded === "23") return <Imports userId={userId} />;
+  if (padded === "24") return <Handover userId={userId} />;
+  if (padded === "25") return <AuditDesk userId={userId} query={query} />;
+  return null;
 }
 
 function Phones() {

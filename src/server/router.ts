@@ -78,6 +78,8 @@ type ApiInput = {
   centerId?: string | null;
   accessMode?: AccessMode;
   sessionToken?: string | null;
+  rawBody?: string;
+  headers?: Record<string, string>;
 };
 
 function asBool(value: unknown) {
@@ -103,6 +105,8 @@ export async function handleApi(input: ApiInput) {
         enforce: multiCenter && Boolean(centerId),
         accessMode: multiCenter ? input.accessMode || "MEMBER" : "MEMBER",
         userId: input.userId,
+        ip: input.headers?.["x-forwarded-for"]?.split(",")[0]?.trim() || null,
+        userAgent: input.headers?.["user-agent"] || null,
       },
       () => dispatch(input, bag, scope),
     );
@@ -238,6 +242,10 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
   }
   if (path === "contracts/search") return searchContracts(userId, input.query?.q || String(body.q || ""));
 
+  const { handleProduct } = await import("./product-routes");
+  const upgraded = await handleProduct({ method: input.method, path, body, query: input.query, userId });
+  if (upgraded !== undefined) return upgraded;
+
   const parts = path.split("/");
   if (input.method === "POST" && path === "contracts") return createContract(userId, body as never);
   if (parts[0] === "contracts" && parts[2] === "extract") return extractFields(userId, parts[1]);
@@ -269,8 +277,21 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
       viaH5: !!body.viaH5,
     });
   }
-  if (path === "dingtalk/callback") return dingtalkCallback(body as never);
+  if (path === "dingtalk/callback") {
+    const { assertDingtalkCallback } = await import("./dingtalk-sign");
+    await assertDingtalkCallback({
+      timestamp: input.headers?.["x-yz-timestamp"],
+      nonce: input.headers?.["x-yz-nonce"],
+      signature: input.headers?.["x-yz-signature"],
+      token: input.headers?.["x-yz-card-token"],
+      cardId: String(body.cardId || ""),
+      rawBody: input.rawBody || "",
+    });
+    return dingtalkCallback(body as never);
+  }
   if (parts[0] === "dingtalk" && parts[2] === "heartbeat") {
+    const { assertCardToken } = await import("./dingtalk-sign");
+    await assertCardToken(parts[1], input.headers?.["x-yz-card-token"] || input.query?.token);
     const { prisma } = await import("./db");
     const card = await prisma.dingtalkCard.findUnique({ where: { id: parts[1] } });
     if (!card) throw new Error("决策卡不存在");
@@ -297,7 +318,14 @@ async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }, scop
   if (path === "admin/handover") return handover(userId, body as never);
   if (path === "admin/config") return saveConfig(userId, String(body.key), String(body.value));
   if (path === "admin/hr-sync") return runHrSync(userId);
-  if (path === "me/ui-mode") return saveUiMode(userId, String(body.mode || ""));
+  if (path === "me/ui-mode") {
+    const { saveZoom } = await import("./ui-mode");
+    const out: { mode?: string; zoom?: string } = {};
+    if (body.mode) out.mode = (await saveUiMode(userId, String(body.mode))).mode;
+    if (body.zoom) out.zoom = (await saveZoom(userId, String(body.zoom))).zoom;
+    if (!body.mode && !body.zoom) return saveUiMode(userId, "");
+    return out;
+  }
   if (path === "admin/acl-matrix") return saveAclMatrix(userId, body.matrix ?? body);
   if (path === "admin/dept-mode") return saveDeptMode(userId, String(body.departmentId || ""), String(body.mode || ""));
   throw new Error(`未知接口 ${path}`);

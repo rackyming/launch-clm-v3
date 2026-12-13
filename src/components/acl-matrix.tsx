@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ACL_VERBS, APP_MODULES, cellLocked, type AclMatrix, type Verb } from "@/domain/acl-matrix";
+import { ACL_VERBS, APP_MODULES, cellLocked, defaultAclMatrix, visibleModuleCodes, type AclMatrix, type Verb } from "@/domain/acl-matrix";
+import { NAV_GROUPS } from "@/domain/menu-model";
 import { roleName } from "@/domain/catalog";
 
 const VERB_ON: Record<Verb, string> = {
@@ -19,6 +20,7 @@ export function AclMatrix({
   variant,
   role,
   onRoleChange,
+  version = 0,
 }: {
   initial: AclMatrix;
   initialRole: string;
@@ -26,11 +28,14 @@ export function AclMatrix({
   variant: "visual" | "table";
   role?: string;
   onRoleChange?: (role: string) => void;
+  version?: number;
 }) {
   const [grid, setGrid] = useState(initial);
   const [innerRole, setInnerRole] = useState(initialRole);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState("");
+  const [baseVersion, setBaseVersion] = useState(version);
   const selected = role || innerRole;
   const lockedRole = selected === "ROLE-11" || selected === "ROLE-12";
 
@@ -39,29 +44,35 @@ export function AclMatrix({
     onRoleChange?.(next);
   }
 
-  async function toggle(moduleCode: string, verb: Verb) {
+  function toggle(moduleCode: string, verb: Verb) {
     if (!canEdit || cellLocked(selected, verb) || busy) return;
-    const previous = grid;
     const next: AclMatrix = JSON.parse(JSON.stringify(grid));
+    if (!next[selected]?.[moduleCode]) return;
     next[selected][moduleCode][verb] = !next[selected][moduleCode][verb];
     setGrid(next);
+    setMsg("有未保存变更");
+  }
+
+  async function save() {
     setBusy(true);
-    setMsg("");
     const res = await fetch("/api/v3/admin/acl-matrix", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ matrix: next }),
+      body: JSON.stringify({ matrix: grid, reason, baseVersion }),
     });
     const json = await res.json();
     setBusy(false);
     if (!json.ok) {
-      setGrid(previous);
       setMsg(json.error?.message || "保存失败");
       return;
     }
-    setGrid(json.data);
+    setGrid(json.data.matrix);
+    setBaseVersion(json.data.version);
     setMsg("已保存");
   }
+
+  const preview = visibleModuleCodes(grid, selected, selected === "SUPER_ADMIN" || selected === "CENTER_ADMIN" ? selected : "USER");
+  const previewLabels = NAV_GROUPS.flatMap((group) => group.items).filter((item) => preview.includes(item.code));
 
   const roleOptions = Object.keys(grid);
 
@@ -111,7 +122,7 @@ export function AclMatrix({
                     aria-pressed={on}
                     disabled={locked || !canEdit || busy}
                     title={locked ? "ROLE-11 / ROLE-12 的审与批已锁定" : canEdit ? `切换${mod.code}的${verb.label}` : "只读"}
-                    className={`h-8 rounded-md text-xs font-bold ${locked ? "cursor-not-allowed bg-slate-100 text-slate-400" : on ? VERB_ON[verb.key] : "border border-slate-200 bg-white text-slate-400"}`}
+                    className={`h-8 rounded-md text-xs font-bold ${locked ? "cursor-not-allowed bg-slate-100 text-slate-400" : on ? VERB_ON[verb.key] : "border border-slate-200 bg-white text-slate-400"} ${initial[selected]?.[mod.code]?.[verb.key] !== grid[selected]?.[mod.code]?.[verb.key] ? "ring-2 ring-brand" : ""}`}
                     onClick={() => toggle(mod.code, verb.key)}
                   >
                     {locked ? "锁定" : verb.label}
@@ -159,6 +170,22 @@ export function AclMatrix({
           </table>
         </div>
       )}
+      {canEdit ? (
+        <div className="mt-3 grid gap-3 lg:grid-cols-[1fr_240px]">
+          <div>
+            <label className="text-xs text-muted">变更原因（5–200 字）</label>
+            <input className="field mt-1" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="例如：授予法务审查人履约模块读取权" />
+            <div className="mt-2 flex gap-2">
+              <button className="btn btn-primary" type="button" disabled={busy || reason.trim().length < 5} onClick={save}>保存变更</button>
+              <button className="btn btn-ghost" type="button" onClick={() => { setGrid(defaultAclMatrix()); setMsg("已恢复默认，尚未保存"); }}>恢复默认</button>
+            </div>
+          </div>
+          <aside className="rounded-lg bg-navy p-3 text-xs text-sidebar-text">
+            <div className="mb-1 font-semibold text-white">菜单实时预览 · {previewLabels.length}/25</div>
+            {previewLabels.map((item) => <div key={item.code}>{item.label}</div>)}
+          </aside>
+        </div>
+      ) : null}
       {msg ? <p className="mt-2 text-xs text-slate-500">{msg}</p> : null}
     </section>
   );

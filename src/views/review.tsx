@@ -5,6 +5,7 @@ import { ModeToggle } from "@/components/mode-toggle";
 import { levelLabel, levelTone, tierTone, yuan } from "@/components/ui";
 import { contractDetail, listUsers } from "@/server/queries";
 import { getUiMode } from "@/server/ui-mode";
+import { ReviewConsole } from "./review-console";
 import { Denied } from "./initiate";
 
 export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?: string }) {
@@ -68,6 +69,7 @@ export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?
           </div>
         </section>
         <div className="space-y-3">
+          {pkg ? <ReviewConsole items={pkg.items.map((item) => ({ id: item.id, ruleCode: item.ruleCode, title: item.title, level: item.level, detail: item.detail, suggestion: item.suggestion, status: item.status, action: item.action, draftJson: item.draftJson }))} packageId={pkg.id} people={people.map((person) => ({ id: person.id, name: person.name }))} /> : null}
           <section className="card p-4 text-sm">
             <div className="mb-2 flex justify-between text-xs text-slate-500">
               <span>应识别 {contract.risks.length + (pkg?.nonHits.length || 0)} · 命中 {contract.risks.length}</span>
