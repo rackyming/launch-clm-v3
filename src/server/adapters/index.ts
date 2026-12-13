@@ -1,5 +1,6 @@
 import { FIELD_DEFS, OUR_COMPANY } from "@/domain/catalog";
 import type { LlmReview } from "@/domain/rules";
+import { EXTRACT_SYSTEM_PROMPT, REVIEW_SYSTEM_PROMPT, chatCompletionsUrl, clipContract, llmConfig, llmTimeoutMs, parseExtract, parseJsonLoose, parseReview, type LlmConfig } from "./llm";
 
 export interface ExtractedField {
   key: string;
@@ -21,7 +22,7 @@ export interface QccProfile {
   degraded: boolean;
 }
 
-const timeout = () => Number(process.env.LLM_TIMEOUT_MS || 8000);
+const timeout = () => llmTimeoutMs();
 
 async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const ctrl = new AbortController();
@@ -33,62 +34,91 @@ async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: num
   }
 }
 
+async function chatJson(cfg: LlmConfig, system: string, user: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(chatCompletionsUrl(cfg.base), {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(cfg.apiKey ? { authorization: "Bearer " + cfg.apiKey } : {}) },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.1,
+      max_tokens: 4000,
+      stream: false,
+    }),
+    signal,
+  });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+  return parseJsonLoose(json.choices?.[0]?.message?.content);
+}
+
+function errorReason(error: unknown) {
+  if (error instanceof Error) return error.name === "AbortError" ? "timeout" : error.message;
+  return "timeout";
+}
+
 export async function llmExtract(text: string): Promise<{ fields: ExtractedField[]; degraded: boolean; reason?: string; provider: string }> {
   const local = localExtract(text);
-  const base = process.env.LLM_BASE_URL;
-  if (!base) return { fields: local, degraded: false, provider: "mock" };
+  const cfg = llmConfig();
+  if (!cfg) return { fields: local, degraded: false, provider: "mock" };
   try {
+    if (cfg.openai) {
+      const parsed = await withTimeout((signal) => chatJson(cfg, EXTRACT_SYSTEM_PROMPT, "合同正文如下：\n" + clipContract(text), signal), llmTimeoutMs());
+      return { fields: parseExtract(parsed, local), degraded: false, provider: cfg.provider };
+    }
     const res = await withTimeout(
       (signal) =>
-        fetch(`${base.replace(/\/$/, "")}/extract`, {
+        fetch(cfg.base + "/extract", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            ...(process.env.LLM_API_KEY ? { authorization: `Bearer ${process.env.LLM_API_KEY}` } : {}),
+            ...(cfg.apiKey ? { authorization: "Bearer " + cfg.apiKey } : {}),
           },
           body: JSON.stringify({ text }),
           signal,
         }),
-      timeout(),
+      llmTimeoutMs(),
     );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const json = (await res.json()) as { fields?: ExtractedField[] };
     if (!json.fields?.length) throw new Error("empty");
     return { fields: json.fields, degraded: false, provider: "http" };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : "timeout";
-    return { fields: local, degraded: true, reason, provider: "mock-degraded" };
+    return { fields: local, degraded: true, reason: errorReason(error), provider: "mock-degraded" };
   }
 }
 
 export async function llmReview(text: string): Promise<LlmReview & { provider: string }> {
-  const base = process.env.LLM_BASE_URL;
-  if (!base) return { findings: [], degraded: false, provider: "mock" };
+  const cfg = llmConfig();
+  if (!cfg) return { findings: [], degraded: false, provider: "mock" };
   try {
+    if (cfg.openai) {
+      const parsed = await withTimeout((signal) => chatJson(cfg, REVIEW_SYSTEM_PROMPT, "合同正文如下：\n" + clipContract(text), signal), llmTimeoutMs());
+      return { findings: parseReview(parsed), degraded: false, provider: cfg.provider };
+    }
     const res = await withTimeout(
       (signal) =>
-        fetch(`${base.replace(/\/$/, "")}/review`, {
+        fetch(cfg.base + "/review", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            ...(process.env.LLM_API_KEY ? { authorization: `Bearer ${process.env.LLM_API_KEY}` } : {}),
+            ...(cfg.apiKey ? { authorization: "Bearer " + cfg.apiKey } : {}),
           },
           body: JSON.stringify({ text, schema: "risk_finding.v1" }),
           signal,
         }),
-      timeout(),
+      llmTimeoutMs(),
     );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const json = (await res.json()) as LlmReview;
     if (!json || !Array.isArray(json.findings)) throw new Error("schema");
     return { ...json, degraded: false, provider: "http" };
   } catch (error) {
-    return {
-      findings: [],
-      degraded: true,
-      reason: error instanceof Error ? error.message : "timeout",
-      provider: "degraded",
-    };
+    return { findings: [], degraded: true, reason: errorReason(error), provider: "degraded" };
   }
 }
 
