@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: #f5f7fa;
+  color: #0f172a;
+  font-family: "WenQuanYi Micro Hei", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+button, input, select, textarea { font-family: inherit; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+
+.card { background: #fff; border: 1px solid #e6ecf3; border-radius: 12px; box-shadow: 0 1px 2px rgba(15,41,66,.04), 0 8px 24px rgba(15,41,66,.04); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; border: 1px solid transparent; cursor: pointer; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: #1677ff; color: #fff; }
+.btn-primary:hover { background: #0f62d6; }
+.btn-danger { background: #dc2626; color: #fff; }
+.btn-ghost { background: #fff; color: #0f172a; border-color: #e2e8f0; }
+.btn-ghost:hover { background: #f8fafc; }
+.tag { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; line-height: 18px; }
+.field { width: 100%; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #fff; }
+.field:focus { outline: 2px solid #bfdbfe; border-color: #1677ff; }
