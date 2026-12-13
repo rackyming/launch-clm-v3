@@ -7,15 +7,14 @@ import { dashboardBundle, contractDetail } from "@/server/queries";
 import { Denied } from "./initiate";
 import { SIG_WEIGHTS } from "@/domain/catalog";
 
-function money(actor: { id: string; roleCode: string; departmentId: string; legalEntityId: string }, contract: { id: string; ownerId: string; departmentId: string; legalEntityId: string; approvalAmount: number | null }) {
-  const access = accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] });
+function money(actor: { id: string; roleCode: string; departmentId: string; legalEntityId: string }, contract: { id: string; ownerId: string; departmentId: string; legalEntityId: string; approvalAmount: number | null }, centerWide = false) {
+  const access = accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] }, new Date(), null, centerWide);
   return access === "FULL" ? yuan(contract.approvalAmount) : "无金额权";
 }
 
 export async function Detail({ userId, id = "c-byd" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail) return <Denied />;
-  if (detail.access !== "FULL") return <Denied access={detail.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const chain = [
     ...contract.relationsIn.map((rel) => `${rel.type} ← ${rel.fromId}`),
@@ -60,7 +59,7 @@ export async function Seal({ userId }: { userId: string }) {
       {ready.map((contract) => (
         <section key={contract.id} className="card p-4 text-sm">
           <div className="font-semibold">{contract.name}</div>
-          <div className="text-xs text-slate-500">{contract.contractNo} · {contract.finalCode} · {money(bundle.actor, contract)}</div>
+          <div className="text-xs text-slate-500">{contract.contractNo} · {contract.finalCode} · {money(bundle.actor, contract, bundle.centerWide)}</div>
           <div className="mt-2 flex gap-2">
             <PostButton url={`/api/v3/seal/${contract.id}/print`} payload={{ copies: 2 }} label="打印逐页二维码" />
             <PostButton url={`/api/v3/seal/${contract.id}/register`} payload={{ note: "核验主体、授权、版本、页数后用印" }} label="登记用印" tone="ghost" />
@@ -100,7 +99,7 @@ export async function Archive({ userId }: { userId: string }) {
 
 export async function Performance({ userId, id = "c-dealer" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const received = contract.finances.filter((txn) => txn.direction === "IN").reduce((sum, txn) => sum + txn.amount, 0);
   return (
@@ -188,7 +187,7 @@ export async function Search({ userId, q = "" }: { userId: string; q?: string })
                 <td className="px-3 py-2">{contract.contractNo}</td>
                 <td><Link className="text-action" href={`/m/03?id=${contract.id}`}>{contract.name}</Link></td>
                 <td>{contract.status}</td>
-                <td>{money(bundle.actor, contract)}</td>
+                <td>{money(bundle.actor, contract, bundle.centerWide)}</td>
               </tr>
             ))}
           </tbody>
@@ -308,19 +307,12 @@ export async function Routes({ userId }: { userId: string }) {
 
 export async function Org({ userId }: { userId: string }) {
   const bundle = await dashboardBundle(userId);
-  const { prisma } = await import("@/server/db");
-  const users = await prisma.user.findMany({ include: { department: true } });
+  const { CenterAdminSection } = await import("./center-admin");
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">M-21 组织权限与数据范围</h1>
-      <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。ROLE-12 默认无正文、附件、金额。临时授权写入 bodyGrantUntil。</p>
-      <section className="card overflow-hidden">
-        <table className="w-full text-left text-sm">
-          <tbody>
-            {users.map((user) => <tr key={user.id} className="border-t"><td className="px-3 py-1">{user.roleCode}</td><td>{user.name}</td><td>{user.title}</td><td>{user.department.name}</td></tr>)}
-          </tbody>
-        </table>
-      </section>
+      <p className="text-sm text-slate-500">法人 × 角色 × 参与关系，并按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。</p>
+      <CenterAdminSection userId={userId} />
       <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />
       <div className="text-xs text-slate-400">{bundle.syncs[0]?.summary}</div>
     </div>

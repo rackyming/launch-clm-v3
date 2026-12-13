@@ -131,7 +131,7 @@ describe("approval engine integration", () => {
     const any = await prisma.contract.findFirst();
     const detail = await contractDetail("user-it", any!.id);
     expect(detail?.access).toBe("REDACTED");
-    expect(detail?.contract.approvalAmount).toBeNull();
+    expect(detail && "contract" in detail && detail.contract ? detail.contract.approvalAmount : null).toBeNull();
     const vote = await handleApi({ method: "POST", path: "approvals/x/votes", userId: "user-cfg", body: { taskId: "missing", vote: "APPROVE" } });
     expect(vote.body.ok).toBe(false);
     if (!vote.body.ok) expect(["ERR-AUTH-004", "ERR-AUTH-001"]).toContain(vote.body.error.code);

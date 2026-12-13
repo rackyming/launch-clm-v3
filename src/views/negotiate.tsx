@@ -6,7 +6,7 @@ const tone: Record<string, string> = { HIGH: "border-red-300 bg-red-50", MID: "b
 
 export async function Compare({ userId, id = "c-byd" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const exp = contract.exports[0];
   return (

@@ -33,10 +33,21 @@ model User {
   department     Department @relation(fields: [departmentId], references: [id])
   legalEntityId  String
   legalEntity    LegalEntity @relation(fields: [legalEntityId], references: [id])
-  email          String
-  active         Boolean   @default(true)
-  bodyGrantUntil DateTime?
-  owned          Contract[] @relation("Owner")
+  email            String    @unique
+  active           Boolean   @default(true)
+  bodyGrantUntil   DateTime?
+  passwordHash     String    @default("")
+  passwordSalt     String    @default("")
+  tokenVersion     Int       @default(0)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  accountKind      String    @default("USER")
+  homeCenterId     String?
+  homeCenter       Center?   @relation("UserHome", fields: [homeCenterId], references: [id])
+  owned            Contract[] @relation("Owner")
+  sessions         Session[]
+  centerAccesses   CenterUserAccess[]
+  adminScopes      CenterAdminScope[]
 }
 
 model Counterparty {
@@ -131,6 +142,10 @@ model Contract {
   cards            DingtalkCard[]
   readSessions     ReadSession[]
   signals          FormalitySignal[]
+  centerId         String?
+  center           Center?  @relation(fields: [centerId], references: [id])
+
+  @@index([centerId])
 }
 
 model ContractParty {
@@ -673,4 +688,85 @@ model OrgSyncLog {
   source    String
   summary   String
   createdAt DateTime @default(now())
+}
+
+model Center {
+  id            String   @id
+  code          String   @unique
+  name          String
+  brandTitle    String
+  brandSubtitle String   @default("")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  orgScopes     CenterOrgScope[]
+  roleMaps      CenterRoleMap[]
+  accesses      CenterUserAccess[]
+  adminScopes   CenterAdminScope[]
+  sessions      Session[]
+  contracts     Contract[]
+  homeUsers     User[]   @relation("UserHome")
+}
+
+model CenterOrgScope {
+  id            String  @id
+  centerId      String
+  center        Center  @relation(fields: [centerId], references: [id])
+  legalEntityId String?
+  departmentId  String?
+
+  @@index([centerId])
+}
+
+model CenterRoleMap {
+  id           String @id
+  centerId     String
+  center       Center @relation(fields: [centerId], references: [id])
+  roleCode     String
+  displayName  String
+  dataBoundary String
+
+  @@unique([centerId, roleCode])
+}
+
+model CenterUserAccess {
+  id        String    @id
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  centerId  String
+  center    Center    @relation(fields: [centerId], references: [id])
+  scope     String
+  grantedBy String
+  active    Boolean   @default(true)
+  expiresAt DateTime?
+  reason    String?
+
+  @@unique([userId, centerId])
+  @@index([centerId])
+}
+
+model CenterAdminScope {
+  id            String  @id
+  userId        String
+  user          User    @relation(fields: [userId], references: [id])
+  centerId      String
+  center        Center  @relation(fields: [centerId], references: [id])
+  roleWhitelist String
+  active        Boolean @default(true)
+
+  @@unique([userId, centerId])
+}
+
+model Session {
+  id           String    @id
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  centerId     String
+  center       Center    @relation(fields: [centerId], references: [id])
+  tokenHash    String    @unique
+  tokenVersion Int
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  revokedAt    DateTime?
+
+  @@index([userId])
 }

@@ -2,6 +2,53 @@
 
 import { useEffect, useState } from "react";
 
+export function LogoutButton() {
+  return (
+    <button
+      className="btn btn-ghost py-1.5"
+      onClick={async () => {
+        await fetch("/api/v3/auth/logout", { method: "POST" });
+        location.href = "/login";
+      }}
+    >
+      退出
+    </button>
+  );
+}
+
+export function CenterSwitch({ centers, current }: { centers: { code: string; name: string }[]; current: string }) {
+  const currentName = centers.find((center) => center.code === current)?.name || current;
+  if (centers.length < 2) return <span className="tag bg-blue-50 text-action">{currentName}</span>;
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <span className="text-xs text-slate-400">中心</span>
+      <select
+        className="field !w-auto max-w-[220px] py-1.5"
+        value={current}
+        onChange={async (event) => {
+          const res = await fetch("/api/v3/auth/switch-center", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ centerCode: event.target.value }),
+          });
+          const json = await res.json();
+          if (!json.ok) {
+            alert(json.error?.message || "无法切换中心");
+            return;
+          }
+          location.reload();
+        }}
+      >
+        {centers.map((center) => (
+          <option key={center.code} value={center.code}>
+            {center.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function RoleSwitch({ users, current }: { users: { id: string; name: string; roleCode: string; title: string }[]; current: string }) {
   return (
     <label className="flex items-center gap-2 text-sm">

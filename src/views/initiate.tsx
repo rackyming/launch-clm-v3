@@ -7,7 +7,7 @@ import { prisma } from "@/server/db";
 
 export async function Initiate({ userId, id = "c-weichai" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   let preview: Awaited<ReturnType<typeof routePreview>> | null = null;
   let previewError = "";
@@ -82,5 +82,6 @@ export async function Initiate({ userId, id = "c-weichai" }: { userId: string; i
 }
 
 export function Denied({ access }: { access?: string }) {
+  if (access === "SCOPE") return <div className="card p-8 text-sm text-slate-600">403 ERR-SCOPE-001 数据范围越权。该合同不属于当前中心，访问已拒绝并写入审计。</div>;
   return <div className="card p-8 text-sm text-slate-600">{access === "REDACTED" || access === "META" ? "当前角色无正文与金额读取权。IT 运维与配置管理员默认不能查看合同正文、附件和金额。" : "无权查看该合同，已写审计。"}</div>;
 }

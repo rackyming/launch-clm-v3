@@ -12,9 +12,16 @@ import { diffClauses } from "@/domain/diff";
 import { formalityIndex } from "@/domain/formality";
 import { assertNotSelfFinal } from "@/domain/permissions";
 import { llmExtract, llmReview, ocrPages, pushDingtalk, qccLookup, hrSync } from "./adapters";
-import { audit, cfg, loadActor, requireApprover, requireBody, requireVisible, rid, setCfg } from "./access";
+import { audit, cfg, enforceContractCenter, loadActor, requireApprover, requireBody, requireVisible, rid, setCfg } from "./access";
 import { prisma } from "./db";
 import { ApiError } from "./http";
+import { NO_CENTER, peekCenter } from "./request-context";
+
+function scopedCenterId() {
+  const ctx = peekCenter();
+  if (!ctx?.enforce || !ctx.centerId || ctx.centerId === NO_CENTER) return null;
+  return ctx.centerId;
+}
 
 const SIGNERS: Record<string, string> = {
   部门经理: "user-zhao",
@@ -101,6 +108,7 @@ export async function createContract(userId: string, input: {
       isKeyCustomer: party.keyCustomer,
       urgent: !!input.urgent,
       urgentReason: input.urgentReason,
+      centerId: scopedCenterId(),
       status: "DRAFT",
       currentNode: "NODE-01",
       businessLine: line,
@@ -1116,6 +1124,7 @@ export async function confirmBaseline(userId: string, itemId: string) {
       businessLine: "SALES",
       background: "历史导入并确认为改编基准版（K8）",
       bodyText: extracted.name,
+      centerId: scopedCenterId(),
     },
   });
   await prisma.importItem.update({ where: { id: itemId }, data: { status: "BASELINE", baseline: true, contractId } });
@@ -1145,6 +1154,7 @@ export async function handover(userId: string, input: { fromId: string; toId: st
   if (actor.roleCode !== "ROLE-11" && actor.id !== input.fromId) throw new ApiError("ERR-AUTH-005");
   const to = await prisma.user.findUnique({ where: { id: input.toId } });
   if (!to || !to.active) throw new ApiError("ERR-AUTH-005");
+  for (const contractId of input.contractIds) await enforceContractCenter(actor.id, contractId);
   await prisma.contract.updateMany({ where: { id: { in: input.contractIds }, ownerId: input.fromId }, data: { ownerId: input.toId } });
   await prisma.approvalTask.updateMany({ where: { assigneeId: input.fromId, contractId: { in: input.contractIds }, status: "PENDING" }, data: { assigneeId: input.toId } });
   const id = rid("hnd");
