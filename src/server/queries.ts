@@ -1,8 +1,10 @@
 import { accessLevel, redactContract } from "@/domain/permissions";
 import { opinionVisible } from "@/domain/vote";
 import { STATUS_LABEL, TIER_LABEL, type ContractStatus } from "@/domain/catalog";
-import { loadActor, contractScope } from "./access";
+import { currentContractWhere } from "./active-scope";
+import { actorAccessOptions, enforceContractCenter, loadActor, contractScope } from "./access";
 import { prisma } from "./db";
+import { ApiError } from "./http";
 
 export async function currentUser(userId: string) {
   return prisma.user.findUnique({ where: { id: userId }, include: { department: true, legalEntity: true } });
@@ -12,18 +14,45 @@ export async function listUsers() {
   return prisma.user.findMany({ orderBy: { roleCode: "asc" }, include: { department: true } });
 }
 
+async function present(actor: Awaited<ReturnType<typeof loadActor>>, contract: Parameters<typeof publicContract>[1]) {
+  const options = await actorAccessOptions(actor.roleCode);
+  return publicContract(actor, contract, options.boundary, options.centerWide);
+}
+
 export async function workbench(userId: string) {
   const actor = await loadActor(userId);
+  const centerWhere = await currentContractWhere();
   const tasks = await prisma.approvalTask.findMany({
-    where: { assigneeId: userId, status: "PENDING" },
+    where: { assigneeId: userId, status: "PENDING", ...(centerWhere ? { contract: centerWhere } : {}) },
     include: { contract: { include: { parties: { include: { counterparty: true } }, risks: true } } },
     orderBy: { dueAt: "asc" },
   });
-  const owned = await prisma.contract.findMany({ where: { ownerId: userId, status: { notIn: ["CLOSED", "VOIDED", "WITHDRAWN", "REJECTED"] } } });
-  const alerts = await prisma.monitoringAlert.findMany({ where: { status: "OPEN" }, include: { counterparty: true }, take: 6 });
+  const owned = await prisma.contract.findMany({
+    where: { ownerId: userId, status: { notIn: ["CLOSED", "VOIDED", "WITHDRAWN", "REJECTED"] }, ...(centerWhere || {}) },
+  });
+  const visibleIds = centerWhere ? (await prisma.contract.findMany({ where: centerWhere, select: { id: true } })).map((row) => row.id) : null;
+  const alerts = await prisma.monitoringAlert.findMany({
+    where: visibleIds ? { status: "OPEN", contractId: { in: visibleIds.length ? visibleIds : ["__none__"] } } : { status: "OPEN" },
+    include: { counterparty: true },
+    take: 6,
+  });
   const notifications = await prisma.notificationEvent.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 8 });
-  const recent = await prisma.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 6 });
-  const done = await prisma.approvalTask.findMany({ where: { status: "DONE", completedAt: { not: null } }, take: 12 });
+  const recent = await prisma.auditEvent.findMany({
+    where: visibleIds
+      ? {
+          OR: [
+            { objectId: { in: visibleIds.length ? visibleIds : ["__none__"] } },
+            { actorId: userId },
+          ],
+        }
+      : undefined,
+    orderBy: { createdAt: "desc" },
+    take: 6,
+  });
+  const done = await prisma.approvalTask.findMany({
+    where: { status: "DONE", completedAt: { not: null }, ...(centerWhere ? { contract: centerWhere } : {}) },
+    take: 12,
+  });
   const cycle = done.length
     ? done.reduce((sum, task) => sum + ((task.completedAt?.getTime() ?? task.createdAt.getTime()) - task.createdAt.getTime()) / 86400000, 0) / done.length
     : 3.6;
@@ -31,13 +60,15 @@ export async function workbench(userId: string) {
   const highOpen = pendingIds.length
     ? await prisma.riskItem.count({ where: { contractId: { in: pendingIds }, level: "HIGH", status: { in: ["PENDING", "IN_PROGRESS", "ACCEPTED", "EXPOSURE_RETAINED"] } } })
     : 0;
-  const aiOpen = await prisma.riskItem.count({ where: { aiIncomplete: true, status: { in: ["PENDING", "IN_PROGRESS"] } } });
+  const aiOpen = await prisma.riskItem.count({
+    where: { aiIncomplete: true, status: { in: ["PENDING", "IN_PROGRESS"] }, ...(centerWhere ? { contract: centerWhere } : {}) },
+  });
   return {
     actor,
-    tasks: tasks.map((task) => ({
+    tasks: await Promise.all(tasks.map(async (task) => ({
       ...serializeTask(task),
-      contract: publicContract(actor, task.contract),
-    })),
+      contract: await present(actor, task.contract),
+    }))),
     metrics: {
       pending: tasks.length,
       earliest: tasks[0]?.dueAt?.toISOString() ?? null,
@@ -84,14 +115,14 @@ function publicContract(actor: Awaited<ReturnType<typeof loadActor>>, contract: 
   categoryL2: string;
   parties?: { counterparty: { name: string } }[];
   risks?: { level: string; status: string; aiIncomplete: boolean }[];
-}) {
+}, boundary?: string | null, centerWide = false) {
   const access = accessLevel(actor, {
     id: contract.id,
     ownerId: contract.ownerId,
     departmentId: contract.departmentId,
     legalEntityId: contract.legalEntityId,
     assigneeIds: [contract.ownerId],
-  });
+  }, new Date(), boundary, centerWide);
   const redacted = redactContract(access, contract);
   return {
     id: contract.id,
@@ -118,8 +149,15 @@ function publicContract(actor: Awaited<ReturnType<typeof loadActor>>, contract: 
 
 export async function contractDetail(userId: string, contractId: string) {
   const actor = await loadActor(userId);
+  try {
+    await enforceContractCenter(userId, contractId);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return { access: "NONE" as const, scopeDenied: true as const };
+    throw error;
+  }
   const scope = await contractScope(contractId);
-  const access = accessLevel(actor, scope);
+  const options = await actorAccessOptions(actor.roleCode);
+  const access = accessLevel(actor, scope, new Date(), options.boundary, options.centerWide);
   if (access === "NONE") return null;
   const contract = await prisma.contract.findUnique({
     where: { id: contractId },
@@ -159,6 +197,7 @@ export async function contractDetail(userId: string, contractId: string) {
   const allCountersignDone = countersignTasks.every((task) => task.status === "DONE");
   return {
     access,
+    scopeDenied: false as const,
     contract: {
       ...safe,
       bodyText: access === "FULL" ? contract.bodyText : safe.bodyText,
@@ -190,37 +229,93 @@ export async function contractDetail(userId: string, contractId: string) {
 
 export async function searchContracts(userId: string, q: string) {
   const actor = await loadActor(userId);
+  const centerWhere = await currentContractWhere();
+  const text = {
+    OR: [{ name: { contains: q } }, { contractNo: { contains: q } }, { parties: { some: { counterparty: { name: { contains: q } } } } }],
+  };
   const rows = await prisma.contract.findMany({
-    where: {
-      OR: [{ name: { contains: q } }, { contractNo: { contains: q } }, { parties: { some: { counterparty: { name: { contains: q } } } } }],
-    },
+    where: centerWhere ? { AND: [centerWhere, text] } : text,
     include: { parties: { include: { counterparty: true } }, risks: true },
     take: 30,
   });
-  return rows
-    .map((row) => publicContract(actor, row))
-    .filter((row) => row.access !== "NONE");
+  const options = await actorAccessOptions(actor.roleCode);
+  return rows.map((row) => publicContract(actor, row, options.boundary, options.centerWide)).filter((row) => row.access !== "NONE");
 }
 
 export async function dashboardBundle(userId: string) {
   const actor = await loadActor(userId);
-  const [contracts, risks, signals, rules, candidates, backtests, imports, alerts, audits, configs, handovers, syncs, snapshots] = await Promise.all([
-    prisma.contract.findMany({ include: { parties: { include: { counterparty: true } }, risks: true, plans: true } }),
-    prisma.riskItem.findMany(),
-    prisma.formalitySignal.findMany({ orderBy: { createdAt: "desc" } }),
+  const centerWhere = await currentContractWhere();
+  const options = await actorAccessOptions(actor.roleCode);
+  const contracts = await prisma.contract.findMany({
+    where: centerWhere,
+    include: { parties: { include: { counterparty: true } }, risks: true, plans: true },
+  });
+  const visible = contracts.filter(
+    (contract) => accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] }, new Date(), options.boundary, options.centerWide) !== "NONE",
+  );
+  const visibleIds = visible.map((contract) => contract.id);
+  const idFilter = visibleIds.length ? visibleIds : ["__none__"];
+  const [risks, signals, rules, candidates, backtests, imports, alerts, audits, configs, handovers, syncs, snapshots] = await Promise.all([
+    centerWhere ? prisma.riskItem.findMany({ where: { contractId: { in: idFilter } } }) : prisma.riskItem.findMany(),
+    centerWhere
+      ? prisma.formalitySignal.findMany({ where: { contractId: { in: idFilter } }, orderBy: { createdAt: "desc" } })
+      : prisma.formalitySignal.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.ruleDef.findMany({ orderBy: { code: "asc" } }),
     prisma.ruleCandidate.findMany(),
     prisma.ruleBacktest.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.importBatch.findMany({ include: { items: true }, orderBy: { createdAt: "desc" } }),
-    prisma.monitoringAlert.findMany({ include: { counterparty: true } }),
-    prisma.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
+    centerWhere
+      ? prisma.monitoringAlert.findMany({ where: { contractId: { in: idFilter } }, include: { counterparty: true } })
+      : prisma.monitoringAlert.findMany({ include: { counterparty: true } }),
+    centerWhere
+      ? prisma.auditEvent.findMany({
+          where: {
+            OR: [{ objectId: { in: idFilter } }, { actorId: userId }],
+          },
+          orderBy: { createdAt: "desc" },
+          take: 40,
+        })
+      : prisma.auditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 40 }),
     prisma.integrationConfig.findMany(),
     prisma.handover.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.orgSyncLog.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.creditSnapshot.findMany({ include: { counterparty: true }, orderBy: { createdAt: "desc" } }),
+    centerWhere
+      ? prisma.creditSnapshot.findMany({ where: { contractId: { in: idFilter } }, include: { counterparty: true }, orderBy: { createdAt: "desc" } })
+      : prisma.creditSnapshot.findMany({ include: { counterparty: true }, orderBy: { createdAt: "desc" } }),
   ]);
-  const visible = contracts.filter((contract) => accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] }) !== "NONE");
-  return { actor, contracts: visible, risks, signals, rules, candidates, backtests, imports, alerts, audits, configs, handovers, syncs, snapshots };
+  const visibleSet = new Set(visibleIds);
+  const scopedImports = centerWhere
+    ? imports
+        .map((batch) => ({ ...batch, items: batch.items.filter((item) => !item.contractId || visibleSet.has(item.contractId)) }))
+        .filter((batch) => batch.createdBy === userId || batch.items.length > 0)
+    : imports;
+  const scopedHandovers = centerWhere
+    ? handovers.filter((item) => {
+        try {
+          const ids = JSON.parse(item.contractIds) as unknown;
+          return Array.isArray(ids) && ids.every((id) => typeof id === "string" && visibleSet.has(id));
+        } catch {
+          return false;
+        }
+      })
+    : handovers;
+  return {
+    actor,
+    centerWide: options.centerWide,
+    contracts: visible,
+    risks,
+    signals,
+    rules,
+    candidates,
+    backtests,
+    imports: scopedImports,
+    alerts,
+    audits,
+    configs,
+    handovers: scopedHandovers,
+    syncs,
+    snapshots,
+  };
 }
 
 export async function cardById(cardId: string) {

@@ -6,7 +6,7 @@ import { Denied } from "./initiate";
 
 export async function ReviewDesk({ userId, id = "c-byd" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const pkg = contract.packages.find((item) => item.assigneeId === userId) || contract.packages[0];
   const active = pkg?.items.find((item) => item.level === "HIGH") || pkg?.items[0];

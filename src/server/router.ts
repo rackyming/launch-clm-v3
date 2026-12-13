@@ -38,25 +38,158 @@ import {
   urge,
   withdrawContract,
 } from "./engine";
-import { searchContracts } from "./queries";
-import { apiFail } from "./http";
-import { loadActor } from "./access";
+import { contractDetail, searchContracts } from "./queries";
+import { apiFail, ApiError } from "./http";
+import { audit, loadActor } from "./access";
+import {
+  changePassword,
+  listPublicCenters,
+  loginWithPassword,
+  logoutSession,
+  publicCenterByCode,
+  listEnterableCenters,
+  resolveSession,
+  switchCenter,
+  type CookieDirective,
+} from "./auth";
+import {
+  assignCenterRole,
+  createCenterUser,
+  grantCenterAccess,
+  listCenterGrants,
+  listCenterMembers,
+  resetCenterUserPassword,
+  revokeCenterAccess,
+  setCenterUserStatus,
+} from "./center-admin";
+import { runWithCenter, type AccessMode } from "./request-context";
 
-export async function handleApi(input: { method: string; path: string; body?: Record<string, unknown>; query?: Record<string, string>; userId: string }) {
+type ApiInput = {
+  method: string;
+  path: string;
+  body?: Record<string, unknown>;
+  query?: Record<string, string>;
+  userId: string;
+  centerId?: string | null;
+  accessMode?: AccessMode;
+  sessionToken?: string | null;
+};
+
+export async function handleApi(input: ApiInput) {
+  const bag: { cookie?: CookieDirective } = {};
+  const centerId = input.centerId || null;
   try {
-    const data = await dispatch(input);
-    return { status: 200, body: { ok: true as const, data } };
+    const data = await runWithCenter(
+      {
+        centerId,
+        enforce: Boolean(centerId),
+        accessMode: input.accessMode || "MEMBER",
+        userId: input.userId,
+      },
+      () => dispatch(input, bag),
+    );
+    return { status: 200, body: { ok: true as const, data }, cookie: bag.cookie };
   } catch (error) {
-    return apiFail(error);
+    return { ...apiFail(error), cookie: undefined };
   }
 }
 
-async function dispatch(input: { method: string; path: string; body?: Record<string, unknown>; query?: Record<string, string>; userId: string }) {
+function requireCenter(input: ApiInput) {
+  if (!input.centerId) throw new ApiError("ERR-SCOPE-001", 400, "未绑定中心");
+  return input.centerId;
+}
+
+async function dispatch(input: ApiInput, bag: { cookie?: CookieDirective }) {
   const path = input.path.replace(/^\/api\/v3/, "").replace(/^\//, "");
   const body = input.body || {};
   const { userId } = input;
+  const mutating = input.method !== "GET" && input.method !== "HEAD";
+  if (mutating && input.accessMode === "READ" && !path.startsWith("auth/")) {
+    await audit(userId || "anonymous", "CENTER_READ_ONLY", "center", input.centerId || "none", path);
+    throw new ApiError("ERR-SCOPE-001", 403, "跨中心授权仅可查看");
+  }
   if (path === "health") return { service: "yuanzheng-contract-ai", version: "3.0.0" };
+  if (path === "auth/centers" && input.method === "GET") return { centers: await listPublicCenters() };
+  if (path.startsWith("auth/centers/") && input.method === "GET") {
+    const center = await publicCenterByCode(path.slice("auth/centers/".length));
+    if (!center) throw new ApiError("ERR-SCOPE-001", 404, "中心不存在");
+    return center;
+  }
+  if (path === "auth/login" && input.method === "POST") {
+    const result = await loginWithPassword({
+      account: String(body.account || ""),
+      password: String(body.password || ""),
+      centerCode: String(body.centerCode || ""),
+    });
+    bag.cookie = { op: "set", name: "yz_session", value: result.token, maxAge: 60 * 60 * 12 };
+    return {
+      user: result.user,
+      center: result.center,
+      expiresAt: result.expiresAt.toISOString(),
+      userId: result.user.id,
+      centerCode: result.center.code,
+      accessMode: result.accessMode,
+    };
+  }
+  if (path === "auth/logout" && input.method === "POST") {
+    await logoutSession(input.sessionToken);
+    bag.cookie = { op: "clear", name: "yz_session" };
+    return { loggedOut: true };
+  }
+  if (path === "auth/switch-center" && input.method === "POST") {
+    if (!input.sessionToken) throw new ApiError("ERR-AUTH-007", 401, "会话无效或已过期");
+    return switchCenter(input.sessionToken, String(body.centerCode || ""));
+  }
+  if (path === "auth/password" && input.method === "POST") {
+    await changePassword(userId, String(body.oldPassword || ""), String(body.newPassword || ""));
+    bag.cookie = { op: "clear", name: "yz_session" };
+    return { changed: true };
+  }
+  if (path === "auth/session" && input.method === "GET") {
+    const session = input.sessionToken ? await resolveSession(input.sessionToken) : null;
+    if (!session) throw new ApiError("ERR-AUTH-007", 401, "会话无效或已过期");
+    return {
+      userId: session.userId,
+      accessMode: session.accessMode,
+      center: { id: session.center.id, code: session.center.code, name: session.center.name, brandTitle: session.center.brandTitle, brandSubtitle: session.center.brandSubtitle },
+      centers: await listEnterableCenters(session.userId),
+    };
+  }
+  if (path === "admin/center/users" && input.method === "GET") return { users: await listCenterMembers(requireCenter(input), false) };
+  if (path === "admin/center/users" && input.method === "POST") {
+    return createCenterUser(userId, requireCenter(input), {
+      name: String(body.name || ""),
+      email: String(body.email || ""),
+      roleCode: String(body.roleCode || ""),
+      title: String(body.title || ""),
+      departmentId: String(body.departmentId || ""),
+      password: String(body.password || ""),
+    });
+  }
+  if (path === "admin/center/users/role" && input.method === "POST") return assignCenterRole(userId, requireCenter(input), String(body.userId || ""), String(body.roleCode || ""));
+  if (path === "admin/center/users/status" && input.method === "POST") {
+    const active = body.active === true || body.active === "true";
+    return setCenterUserStatus(userId, requireCenter(input), String(body.userId || ""), active);
+  }
+  if (path === "admin/center/users/password" && input.method === "POST") {
+    return resetCenterUserPassword(userId, requireCenter(input), String(body.userId || ""), String(body.password || ""));
+  }
+  if (path === "admin/center/access" && input.method === "GET") return { grants: await listCenterGrants(requireCenter(input)) };
+  if (path === "admin/center/access" && input.method === "POST") {
+    return grantCenterAccess(userId, requireCenter(input), {
+      email: String(body.email || ""),
+      scope: String(body.scope || "READ"),
+      expiresAt: body.expiresAt ? String(body.expiresAt) : undefined,
+      reason: body.reason ? String(body.reason) : undefined,
+    });
+  }
+  if (path === "admin/center/access/revoke" && input.method === "POST") return revokeCenterAccess(userId, requireCenter(input), String(body.accessId || ""));
   if (path === "me") return loadActor(userId);
+  if (input.method === "GET" && path.startsWith("contracts/") && path !== "contracts/search" && path.split("/").length === 2) {
+    const detail = await contractDetail(userId, path.split("/")[1]);
+    if (!detail || ("scopeDenied" in detail && detail.scopeDenied)) throw new ApiError("ERR-SCOPE-001", 403);
+    return detail;
+  }
   if (path === "contracts/search") return searchContracts(userId, input.query?.q || String(body.q || ""));
 
   const parts = path.split("/");

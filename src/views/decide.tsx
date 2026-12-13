@@ -6,7 +6,7 @@ import { Denied } from "./initiate";
 
 export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const instance = contract.instances[0];
   const myTask = instance?.tasks.find((task) => task.assigneeId === userId && task.status === "PENDING" && task.kind === "VOTE");

@@ -1,7 +1,11 @@
-import { accessLevel, assertBody, assertBusinessApproval, type Actor, type ContractScope } from "@/domain/permissions";
+import { accessLevel, assertBusinessApproval, type Actor, type ContractScope } from "@/domain/permissions";
 import type { RoleCode } from "@/domain/catalog";
+import { activeCenterScope } from "./active-scope";
+import { audit, rid } from "./audit";
+import { boundaryFor, contractBelongsToCenter } from "./center-scope";
 import { prisma } from "./db";
 import { ApiError } from "./http";
+import { NO_CENTER } from "./request-context";
 
 export async function loadActor(userId: string): Promise<Actor & { name: string; title: string; email: string }> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -18,7 +22,7 @@ export async function loadActor(userId: string): Promise<Actor & { name: string;
   };
 }
 
-export async function contractScope(contractId: string): Promise<ContractScope & { status: string; ownerId: string }> {
+export async function contractScope(contractId: string): Promise<ContractScope & { status: string; ownerId: string; centerId: string | null }> {
   const contract = await prisma.contract.findUnique({
     where: { id: contractId },
     include: { tasks: { select: { assigneeId: true } } },
@@ -31,19 +35,60 @@ export async function contractScope(contractId: string): Promise<ContractScope &
     legalEntityId: contract.legalEntityId,
     assigneeIds: [...new Set([contract.ownerId, ...contract.tasks.map((t) => t.assigneeId)])],
     status: contract.status,
+    centerId: contract.centerId,
   };
+}
+
+export async function enforceContractCenter(actorId: string, contractId: string) {
+  const state = await activeCenterScope();
+  if (!state.enforce || !state.centerId) return state;
+  if (state.centerId === NO_CENTER) {
+    await audit(actorId, "CENTER_SCOPE_DENIED", "contract", contractId, "ERR-SCOPE-001 center=__no_center__");
+    throw new ApiError("ERR-SCOPE-001", 403);
+  }
+  const contract = await prisma.contract.findUnique({ where: { id: contractId } });
+  if (!contract) throw new ApiError("ERR-SCOPE-001", 404, "合同不存在");
+  const allowed = await contractBelongsToCenter(contract, state.centerId);
+  if (!allowed) {
+    await audit(actorId, "CENTER_SCOPE_DENIED", "contract", contractId, `ERR-SCOPE-001 center=${state.centerId}`);
+    throw new ApiError("ERR-SCOPE-001", 403);
+  }
+  if (state.accessMode === "READ") return state;
+  return state;
+}
+
+export async function enforceCenterWrite(actorId: string, objectId: string) {
+  const state = await activeCenterScope();
+  if (state.enforce && state.accessMode === "READ") {
+    await audit(actorId, "CENTER_READ_ONLY", "contract", objectId, "ERR-SCOPE-001");
+    throw new ApiError("ERR-SCOPE-001", 403, "跨中心授权仅可查看");
+  }
+  return state;
+}
+
+export async function actorAccessOptions(roleCode: string) {
+  const state = await activeCenterScope();
+  const centerWide = !!(state.enforce && state.centerId && state.centerId !== NO_CENTER);
+  const boundary = centerWide && state.accessMode === "MEMBER" && state.centerId ? await boundaryFor(state.centerId, roleCode) : null;
+  return { boundary, centerWide, state };
 }
 
 export async function requireBody(actor: Actor, contractId: string) {
   const scope = await contractScope(contractId);
-  const result = assertBody(actor, scope);
-  if (!result.ok) throw new ApiError(result.error.code, 403, result.error.message);
+  await enforceContractCenter(actor.id, contractId);
+  await enforceCenterWrite(actor.id, contractId);
+  const options = await actorAccessOptions(actor.roleCode);
+  const access = accessLevel(actor, scope, new Date(), options.boundary, options.centerWide);
+  if (access === "NONE") throw new ApiError("ERR-SCOPE-001", 403);
+  if (access !== "FULL") throw new ApiError("ERR-AUTH-003", 403, "当前角色无正文与金额读取权");
   return scope;
 }
 
 export async function requireVisible(actor: Actor, contractId: string) {
   const scope = await contractScope(contractId);
-  const access = accessLevel(actor, scope);
+  await enforceContractCenter(actor.id, contractId);
+  const options = await actorAccessOptions(actor.roleCode);
+  const access = accessLevel(actor, scope, new Date(), options.boundary, options.centerWide);
   if (access === "NONE") throw new ApiError("ERR-SCOPE-001", 403);
   return { scope, access };
 }
@@ -53,15 +98,7 @@ export function requireApprover(actor: Actor) {
   if (!result.ok) throw new ApiError(result.error.code, 403, result.error.message);
 }
 
-export async function audit(actorId: string, action: string, objectType: string, objectId: string, detail: string) {
-  await prisma.auditEvent.create({
-    data: { id: rid("aud"), actorId, action, objectType, objectId, detail },
-  });
-}
-
-export function rid(prefix: string) {
-  return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-}
+export { audit, rid };
 
 export async function cfg(key: string, fallback = "") {
   const row = await prisma.integrationConfig.findUnique({ where: { key } });
