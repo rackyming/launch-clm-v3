@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PostButton } from "@/components/client";
 import { ChinaGeoMap, Pulse, Ring, Sparkline } from "@/components/tech-viz";
 import { ZoomSwitch } from "@/components/zoom-switch";
+import { DOMAIN_LABEL, type DomainKey } from "@/domain/six-domains";
 import { regionName } from "@/domain/geo";
 import { keepQuery } from "@/domain/query-string";
 import { panoramaContracts, panoramaExecutive, type BoardQuery } from "@/server/boards";
@@ -27,12 +28,12 @@ export async function Panorama({ userId, query, view }: { userId: string; query:
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-xs font-semibold text-action">M-01 全景看板 · 工作台</div>
-          <h1 className="text-xl font-semibold text-ink">Boss 端 · 全流程任务流全景看板</h1>
-          <p className="text-xs text-muted">四层全景 · 数据实时聚合自合同、审批、风险、字段、履约与审计表</p>
+          <h1 className="text-xl font-semibold text-ink">Boss 端 · 六大业务域全景</h1>
+          <p className="text-xs text-muted">顶层透线索 · 下钻有明细 · 个案可直达。数字实时聚合自合同、审批、组织、规则、字段、履约与审计表。</p>
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-brand-tint px-2 py-1 text-[11px] text-action">零 Mock · 刚刚更新</span>
+            <span className="rounded-full bg-[var(--brand-tint)] px-2 py-1 text-[11px] text-action">零 Mock · 刚刚更新</span>
             <ZoomSwitch view={view} coarseHref={coarseHref} fineHref={fineHref} moduleCode="01" />
           </div>
           <div className="flex gap-2">
@@ -48,15 +49,9 @@ export async function Panorama({ userId, query, view }: { userId: string; query:
 
 function Coarse({ data, current, mode }: { data: Awaited<ReturnType<typeof panoramaExecutive>>; current: Record<string, string | undefined>; mode: "visual" | "table" }) {
   const link = (patch: Record<string, string | null | undefined>) => `/m/01${keepQuery(current, { view: "fine", board: "panorama", dataVersion: data.dataVersion, ...patch })}`;
-  const k = data.kpi;
-  const cards = [
-    { title: "在途合同 · 审批总额", value: `${k.inFlight} 件`, sub: yuan(k.inFlightAmount), hint: `较上周 ${k.weekDelta >= 0 ? "+" : ""}${k.weekDelta} · ${k.stageCount} 个在途阶段`, href: link({ inflight: "1" }), tone: "border-progress-line bg-progress-tint" },
-    { title: "超期 / 卡顿件数", value: `${k.overdue}`, sub: `超期率 ${k.overdueRate}%`, hint: `审查 ${k.overdueReview} · 决策 ${k.overdueDecide} · 签署 ${k.overdueSign}`, href: link({ inflight: "1", sla: "overdue" }), tone: "border-[#FCA5A5] bg-[#FEF2F2]", alert: true },
-    { title: "审批积压任务", value: `${k.backlog}`, sub: `会签 ${k.countersignPending}`, hint: `超 SLA ${k.backlogOverdue}`, href: link({ backlog: "1", inflight: "1" }), tone: "border-[#FDE68A] bg-[#FEF3C7]" },
-    { title: "高风险未处置项", value: `${k.highOpen}`, sub: `阻断 ${k.blocked}`, hint: `涉及 ${k.highContracts} 份合同`, href: link({ risk: "high", inflight: "1" }), tone: "border-[#FCA5A5] bg-[#FEF2F2]", alert: true },
-    { title: "AI 平均抽取置信度", value: k.avgConfidence == null ? "暂无" : `${k.avgConfidence}%`, sub: `低置信 ${k.lowConfidence} 件`, hint: "分桶 ≥0.85 / 0.60–0.85 / <0.60", href: link({ bucket: "low", inflight: "1" }), tone: "border-line bg-white" },
-    { title: "归档 / 履约 / 相对方预警", value: `${k.health}`, sub: "异常合计", hint: "点击下钻健康项", href: link({ health: "seal", inflight: "1" }), tone: "border-[#FCA5A5] bg-[#FEF2F2]", alert: k.health > 0 },
-  ];
+  const back = encodeURIComponent(`/m/01${keepQuery(current, { view: "coarse", board: "panorama" })}`);
+  const moduleOf = (path: string) => `${path}${path.includes("?") ? "&" : "?"}back=${back}`;
+  const d = data.domains;
   return (
     <div className="space-y-3">
       <form className="flex flex-wrap gap-2 text-xs" action="/m/01">
@@ -68,133 +63,216 @@ function Coarse({ data, current, mode }: { data: Awaited<ReturnType<typeof panor
         <select className="field !w-auto" name="tier" defaultValue={current.tier || ""}><option value="">金额档：全部</option><option value="LT_100K">&lt;10 万</option><option value="MID_100K_500K">10–50 万</option><option value="GE_500K">50 万+</option></select>
         <button className="btn btn-primary" type="submit">筛选</button>
       </form>
-      <section>
-        <h2 className="mb-2 text-sm font-semibold">1 核心 KPI</h2>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-          {cards.map((card) => (
-            <Link key={card.title} href={card.href} className="card p-3">
-              <div className="flex items-center justify-between text-[11px] text-muted">{card.alert ? <span className="text-danger">! {card.title}</span> : <span className="inline-flex items-center gap-1"><Pulse />{card.title}</span>}<span className="text-faint">↘</span></div>
-              <div className="mt-1 text-2xl font-semibold text-ink">{card.value}</div>
-              <Sparkline values={data.geo.spark} />
-              <div className="text-sm text-ink">{card.sub}</div>
-              <div className="mt-1 text-[11px] text-faint">{card.hint}</div>
+
+      <Domain index={1} title={DOMAIN_LABEL.inflight} source="Contract">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <Clue href={link({ domain: "inflight", inflight: "1" })} label="在途总数" value={`${d.inflight.count} 件`} hint={d.inflight.count ? "未结案合同" : "暂无真实业务记录"} spark={d.inflight.spark7.map((point) => point.count)} />
+          <Clue href={link({ domain: "inflight", inflight: "1" })} label="在途总金额" value={yuan(d.inflight.amount)} hint="审批金额，缺省取原币金额" spark={d.inflight.spark30.map((point) => point.count)} />
+          <Clue href={link({ domain: "inflight", inflight: "1", sla: "overdue" })} label="超期合同" value={`${d.inflight.overdueCount} 件`} hint={d.inflight.overdueCount ? yuan(d.inflight.overdueAmount) : "暂无真实业务记录"} alert={d.inflight.overdueCount > 0} />
+          <Clue href={link({ domain: "inflight", inflight: "1", sla: "overdue" })} label="超期金额" value={yuan(d.inflight.overdueAmount)} hint="仅统计在途且超 SLA 的合同" alert={d.inflight.overdueAmount > 0} />
+        </div>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <div>
+            <div className="mb-1 text-[11px] text-faint">近 7 日新建在途 <span className="text-faint">↘</span></div>
+            <Sparkline values={d.inflight.spark7.map((point) => point.count)} />
+            <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
+              {d.inflight.spark7.map((point) => (
+                <Link key={point.day} className="rounded border border-[var(--card-line)] px-1.5 py-0.5" href={link({ domain: "inflight", inflight: "1", day: point.day })}>{point.day.slice(5)} {point.count} ↘</Link>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] text-faint">近 30 日新建在途 <span className="text-faint">↘</span></div>
+            <Sparkline values={d.inflight.spark30.map((point) => point.count)} />
+            <p className="mt-1 text-[11px] text-faint">{d.inflight.spark30.filter((point) => point.count).length ? `有记录 ${d.inflight.spark30.filter((point) => point.count).length} 天` : "暂无真实业务记录"}</p>
+          </div>
+        </div>
+        <div className="mt-3 space-y-1">
+          {d.inflight.tiers.map((tier) => (
+            <Link key={tier.key} href={link({ domain: "inflight", inflight: "1", tier: tier.key })} className="flex items-center gap-2 text-xs">
+              <span className="w-16 text-muted">{tier.label}</span>
+              <span className="h-2 flex-1 overflow-hidden rounded bg-[var(--brand-tint)]"><i className="block h-2 bg-progress" style={{ width: `${d.inflight.count ? (tier.count / d.inflight.count) * 100 : 0}%` }} /></span>
+              <span>{tier.count} · {yuan(tier.amount)} ↘</span>
             </Link>
           ))}
         </div>
-      </section>
-      <section className="card p-4">
-        <h2 className="mb-3 text-sm font-semibold">2 全流程 5 阶段</h2>
-        {data.empty ? <p className="text-sm text-muted">暂无真实业务记录</p> : null}
+      </Domain>
+
+      <Domain index={2} title={DOMAIN_LABEL.pipeline} source="ApprovalInstance / ApprovalTask / ApprovalOpinion">
+        {!data.empty ? null : <p className="mb-2 text-sm text-muted">暂无真实业务记录</p>}
         <div className={`grid gap-2 ${mode === "table" ? "" : "lg:grid-cols-5"}`}>
-          {data.stages.map((stage, index) => (
-            <Link key={stage.key} href={link(stage.key === "closed" ? { stage: "closed" } : { stage: stage.key, inflight: "1" })} className="flow-stage relative rounded-lg border border-line bg-[var(--card)] px-3 py-3 text-ink">
-              <div className="text-xs text-grey"><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: stageColor[index] }} />{index + 1}. {stage.name}</div>
+          {d.pipeline.stages.map((stage, index) => (
+            <Link key={stage.key} href={link(stage.key === "closed" ? { domain: "pipeline", stage: "closed" } : { domain: "pipeline", stage: stage.key, inflight: "1" })} className="flow-stage relative rounded-lg border border-[var(--card-line)] bg-[var(--card)] px-3 py-3 text-ink">
+              <div className="text-xs text-grey"><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: stageColor[index] }} />{index + 1}. {stage.name} <span className="text-faint">↘</span></div>
               <div className="text-2xl font-semibold">{stage.count}</div>
               <div className="text-xs text-muted">{yuan(stage.amount)} · 均停 {stage.avgDwellDays} 天</div>
+              <div className="text-[11px] text-faint">积压 {stage.backlog} · 意见 {stage.opinions}</div>
               {stage.overdue ? <span className="absolute right-2 top-2 rounded bg-danger-tint px-1.5 py-0.5 text-[10px] font-bold text-danger">! 超期 {stage.overdue}</span> : null}
             </Link>
           ))}
         </div>
-      </section>
-      <div className="grid gap-3 xl:grid-cols-[1.2fr_.8fr]">
-        <ChinaGeoMap nodes={data.geo.nodes} flows={data.geo.flows} unassigned={data.geo.unassigned} hrefFor={(region) => link({ region, inflight: "1" })} />
-        <section className="card flex flex-col justify-center gap-4 p-4">
-          <Ring value={data.kpi.inFlight ? Math.round((1 - data.kpi.overdue / data.kpi.inFlight) * 100) : null} label="在途 SLA 内占比" tone="ok" />
-          <Ring value={data.kpi.avgConfidence} label="AI 抽取置信度" />
-        </section>
-      </div>
-      <div className="grid gap-3 xl:grid-cols-2">
-        <section className="card p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">3 中心 / 部门 / 处理人负载</h2>
-            <div className="flex gap-1 text-xs">
-              {(["center", "dept", "assignee"] as const).map((key) => (
-                <Link key={key} className={`rounded border px-2 py-1 ${data.load.dimension === key ? "border-[#D1D5DB] bg-[#F3F4F6] text-ink" : "border-transparent text-muted"}`} href={`/m/01${keepQuery(current, { board: "panorama", view: "coarse", load: key })}`}>{key === "center" ? "按中心" : key === "dept" ? "按部门" : "按处理人"}</Link>
-              ))}
-            </div>
-          </div>
-          {!data.load.rows.length ? <p className="text-sm text-muted">暂无真实业务记录</p> : data.load.rows.map((row) => {
-            const total = Math.max(1, row.total);
-            return (
-              <Link key={row.id} href={link(data.load.dimension === "assignee" ? { assignee: row.id, inflight: "1" } : data.load.dimension === "center" ? { centerId: row.id, inflight: "1" } : { deptId: row.id, inflight: "1" })} className="mb-2 block">
-                <div className="flex justify-between text-xs"><span>{row.name}</span><span className="text-muted">{row.total}</span></div>
-                <div className="mt-1 flex h-2 overflow-hidden rounded bg-[#F5F5F4]">
-                  <i style={{ width: `${(row.normal / total) * 100}%` }} className="bg-[#059669]" />
-                  <i style={{ width: `${(row.warn / total) * 100}%` }} className="bg-[#D97706]" />
-                  <i style={{ width: `${(row.overdue / total) * 100}%` }} className="bg-danger" />
-                  <i style={{ width: `${(row.severe / total) * 100}%` }} className="bg-danger-text" />
-                </div>
-              </Link>
-            );
-          })}
-          <p className="mt-2 text-[11px] text-faint">正常 · 预警 · 超期 · 严重超期</p>
-        </section>
-        <section className="card p-4">
-          <h2 className="mb-2 text-sm font-semibold">3 AI 审查与抽取质量</h2>
-          <div className="grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded border border-line p-2"><div className="text-muted">采纳率</div><b>{data.ai.adoptRate == null ? "暂无" : `${data.ai.adoptRate}%`}</b></div>
-            <div className="rounded border border-line p-2"><div className="text-muted">低置信待复核</div><b className="text-warn">{data.ai.lowRecheck}</b></div>
-            <div className="rounded border border-line p-2"><div className="text-muted">人工修正率</div><b>{data.ai.manualRate == null ? "暂无" : `${data.ai.manualRate}%`}</b></div>
-          </div>
-          <div className="mt-3 flex h-3 overflow-hidden rounded">
-            <i className="bg-[#059669]" style={{ width: `${data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low ? (data.ai.bands.high / (data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low)) * 100 : 0}%` }} />
-            <i className="bg-[#D97706]" style={{ width: `${data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low ? (data.ai.bands.mid / (data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low)) * 100 : 0}%` }} />
-            <i className="bg-[#B91C1C]" style={{ width: `${data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low ? (data.ai.bands.low / (data.ai.bands.high + data.ai.bands.mid + data.ai.bands.low)) * 100 : 0}%` }} />
-          </div>
-          <p className="mt-1 text-[11px] text-muted">高置信 ≥0.85 {data.ai.bands.high} · 中置信 0.60–0.85 {data.ai.bands.mid} · 低置信 &lt;0.60 {data.ai.bands.low}</p>
-          <div className="mt-2 text-xs">
-            {data.ai.topLowFields.length ? data.ai.topLowFields.map((field) => <div key={field.key} className="flex justify-between border-t border-line py-1"><span>{field.label}</span><span className="text-[#B91C1C]">! {field.count}</span></div>) : <p className="text-muted">暂无低置信字段</p>}
-          </div>
-        </section>
-      </div>
-      <section>
-        <h2 className="mb-2 text-sm font-semibold">4 后端闭环与风控健康</h2>
-        <div className="grid gap-3 md:grid-cols-4">
-          <Health href={link({ health: "seal", inflight: "1" })} title="签署与归档逾期" value={data.health.sealArchive} />
-          <Health href={link({ health: "perf", inflight: "1" })} title="履约付款异常" value={data.health.perf} />
-          <Health href={link({ health: "party", inflight: "1" })} title="相对方风险预警" value={data.health.counterparty} />
-          <Health href="/m/25" title="近 7 日越权与权限变更" value={data.health.audit7d} />
+        <p className="mt-2 text-[11px] text-faint">意见合计 {d.pipeline.opinions} 条，来自 ApprovalOpinion。</p>
+      </Domain>
+
+      <Domain index={3} title={DOMAIN_LABEL.org} source="Center / CenterOrgScope / LegalEntity / Department / User">
+        <div className="mb-3 grid gap-3 md:grid-cols-3">
+          <Clue href={link({ domain: "org", inflight: "1", load: "center" })} label="在途中心" value={d.org.centers.length} hint={`组织范围 ${d.org.scopes} 条`} />
+          <Clue href={link({ domain: "org", inflight: "1" })} label="部门上榜" value={d.org.departments.length} hint={d.org.departments.length ? "按在途合同数" : "暂无真实业务记录"} />
+          <Clue href={link({ domain: "org", inflight: "1" })} label="处理人上榜" value={d.org.assignees.length} hint="正常 / 预警 / 超期" />
         </div>
-      </section>
+        <div className="grid gap-3 xl:grid-cols-[1.2fr_.8fr]">
+          {mode === "table" ? (
+            <section className="card p-3">
+              <h3 className="mb-2 text-sm font-semibold">区域分布</h3>
+              {data.geo.nodes.map((node) => (
+                <Link key={node.id} className="flex justify-between border-t border-[var(--card-line)] py-1 text-sm" href={link({ domain: "org", region: node.id, inflight: "1" })}>{node.name}<span>{node.count} ↘</span></Link>
+              ))}
+              <p className="mt-2 text-[11px] text-faint">{data.geo.unassigned ? `未归属 ${data.geo.unassigned} 件` : "未归属 0 件"}</p>
+            </section>
+          ) : (
+            <ChinaGeoMap nodes={data.geo.nodes} flows={data.geo.flows} unassigned={data.geo.unassigned} hrefFor={(region) => link({ domain: "org", region, inflight: "1" })} />
+          )}
+          <div className="space-y-3">
+            <Rank title="部门负载" rows={d.org.departments} hrefFor={(id) => link({ domain: "org", deptId: id, inflight: "1" })} />
+            <Rank title="核心处理人" rows={d.org.assignees} hrefFor={(id) => link({ domain: "org", assignee: id, inflight: "1" })} />
+          </div>
+        </div>
+      </Domain>
+
+      <Domain index={4} title={DOMAIN_LABEL.rules} source="RuleDef / RiskPackage / RiskItem / NonHitItem / AiFeedback / FormalitySignal">
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <Clue href={link({ domain: "rules", inflight: "1", risk: "high" })} label="高风险命中" value={d.rules.high} alert={d.rules.high > 0} hint="未关闭 HIGH / BLOCK" />
+          <Clue href={link({ domain: "rules", inflight: "1", risk: "mid" })} label="中风险命中" value={d.rules.mid} hint="未关闭 MID" />
+          <Clue href={link({ domain: "rules", inflight: "1", risk: "low" })} label="低风险命中" value={d.rules.low} hint="未关闭 LOW" />
+          <Clue href={link({ domain: "rules", inflight: "1", fp: "1" })} label="AI 误报率" value={d.rules.falsePositiveRate == null ? "暂无" : `${d.rules.falsePositiveRate}%`} hint={d.rules.feedbackTotal ? `${d.rules.falsePositives}/${d.rules.feedbackTotal} 条反馈` : "暂无真实业务记录"} />
+          <Clue href={moduleOf("/m/19")} label="规则候选回流" value={d.rules.candidates} hint={`风险包 ${d.rules.packages} · 未命中 ${d.rules.nonHits}`} />
+          <Clue href={link({ domain: "rules", inflight: "1", formality: "fast" })} label="秒批信号" value={d.rules.fastApprove} hint={`阅读不足 ${d.rules.lowRead}`} alert={d.rules.fastApprove > 0} />
+        </div>
+        <div className="mt-2 text-xs">
+          <Link href={link({ domain: "rules", inflight: "1", formality: "read" })}>阅读不足 {d.rules.lowRead} ↘</Link>
+          <span className="mx-2 text-faint">·</span>
+          <Link href={moduleOf("/m/17")}>形式化监控模块 ↘</Link>
+        </div>
+      </Domain>
+
+      <Domain index={5} title={DOMAIN_LABEL.fields} source="ContractField · 18 字段">
+        <div className="grid gap-3 lg:grid-cols-[.7fr_1.3fr]">
+          <div className="flex items-center justify-center">
+            <Ring value={d.fields.highShare} label="高置信占比" />
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Clue href={link({ domain: "fields", band: "high" })} label="高置信字段" value={d.fields.bands.high} hint="≥ 0.85" />
+            <Clue href={link({ domain: "fields", band: "mid" })} label="中置信字段" value={d.fields.bands.mid} hint="0.60–0.85" />
+            <Clue href={link({ domain: "fields", band: "low" })} label="低置信字段" value={d.fields.bands.low} hint="< 0.60" alert={d.fields.bands.low > 0} />
+            <Clue href={link({ domain: "fields", missing: "1" })} label="必填缺失拦截" value={d.fields.missingRequired} hint={d.fields.missingRequired ? "缺必填或 AI 未完成" : "暂无真实业务记录"} alert={d.fields.missingRequired > 0} />
+            <Clue href={link({ domain: "fields", band: "low" })} label="低置信合同" value={d.fields.lowContracts} hint={`字段槽位 ${d.fields.slots} · 已抽取 ${d.fields.total}`} alert={d.fields.lowContracts > 0} />
+            <Clue href={link({ domain: "fields" })} label="抽取字段总数" value={d.fields.total} hint={d.fields.total ? "来自 ContractField" : "暂无真实业务记录"} />
+          </div>
+        </div>
+      </Domain>
+
+      <Domain index={6} title={DOMAIN_LABEL.closure} source="FinalLock / SealRecord / ArchiveRecord / PerformancePlan / FinanceTxn / PerformanceIssue / MonitoringAlert / AuditEvent">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <Clue href={link({ domain: "closure", inflight: "1", seal: "pending" })} moduleHref={moduleOf("/m/09")} label="待用印" value={d.closure.pendingSeal} hint={`有效定稿锁 ${d.closure.finalLocks}`} alert={d.closure.pendingSeal > 0} />
+          <Clue href={link({ domain: "closure", inflight: "1", health: "seal" })} moduleHref={moduleOf("/m/10")} label="归档逾期" value={d.closure.archiveOverdue} hint={d.closure.archiveOverdue ? "截止已过或签署阶段未归档" : "暂无真实业务记录"} alert={d.closure.archiveOverdue > 0} />
+          <Clue href={link({ domain: "closure", inflight: "1", health: "finance" })} moduleHref={moduleOf("/m/11")} label="履约收付异常" value={d.closure.financeAbnormal} hint="异常收付、未关闭问题或逾期计划" alert={d.closure.financeAbnormal > 0} />
+          <Clue href={link({ domain: "closure", health: "party" })} moduleHref={moduleOf("/m/13")} label="相对方资信预警" value={d.closure.partyAlerts} hint="未关闭的 MonitoringAlert" alert={d.closure.partyAlerts > 0} />
+          <Clue href={moduleOf("/m/25")} label="今日审计事件" value={d.closure.auditToday} hint={d.closure.auditToday ? "AuditEvent 当日计数" : "暂无真实业务记录"} />
+          <Clue href={moduleOf("/m/25?result=BLOCKED")} label="越权拦截" value={d.closure.deniedToday} hint="今日拒绝或阻断" alert={d.closure.deniedToday > 0} />
+        </div>
+      </Domain>
     </div>
   );
 }
 
-function Health({ href, title, value }: { href: string; title: string; value: number }) {
+function Domain({ index, title, source, children }: { index: number; title: string; source: string; children: React.ReactNode }) {
   return (
-    <Link href={href} className="card p-3">
-      <div className="text-xs text-muted">{value ? <span className="text-danger">! </span> : <span className="text-ok">● </span>}{title}</div>
-      <div className="text-2xl font-semibold">{value} <span className="text-sm">{value ? "笔" : ""}</span></div>
-    </Link>
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink"><span className="mr-1 text-faint">{index}</span>{title}</h2>
+        <span className="text-[11px] text-faint">{source}</span>
+      </div>
+      <div className="card p-3">{children}</div>
+    </section>
+  );
+}
+
+function Clue({ href, label, value, hint, alert, spark, moduleHref }: { href: string; label: string; value: number | string; hint?: string; alert?: boolean; spark?: number[]; moduleHref?: string }) {
+  return (
+    <div className="rounded-lg border border-[var(--card-line)] bg-[var(--card)] p-3">
+      <Link href={href} className="block">
+        <div className="flex items-center justify-between text-[11px] text-muted">
+          <span className="inline-flex items-center gap-1">{alert ? <span className="text-danger">!</span> : <Pulse />}{label}</span>
+          <span className="text-faint">↘</span>
+        </div>
+        <div className="mt-1 text-2xl font-semibold text-ink">{value}</div>
+        {spark ? <Sparkline values={spark} /> : null}
+        {hint ? <div className="mt-1 text-[11px] text-faint">{hint}</div> : null}
+      </Link>
+      {moduleHref ? <Link className="mt-1 inline-block text-[11px] text-muted" href={moduleHref}>模块明细 ↘</Link> : null}
+    </div>
+  );
+}
+
+function Rank({ title, rows, hrefFor }: { title: string; rows: { id: string; name: string; total: number; normal: number; warn: number; overdue: number }[]; hrefFor: (id: string) => string }) {
+  return (
+    <section>
+      <h3 className="mb-2 text-sm font-semibold">{title}</h3>
+      {!rows.length ? <p className="text-sm text-muted">暂无真实业务记录</p> : rows.map((row) => {
+        const total = Math.max(1, row.total);
+        return (
+          <Link key={row.id} href={hrefFor(row.id)} className="mb-2 block">
+            <div className="flex justify-between text-xs"><span>{row.name}</span><span className="text-muted">{row.total} ↘</span></div>
+            <div className="mt-1 flex h-2 overflow-hidden rounded bg-[var(--brand-tint)]">
+              <i style={{ width: `${(row.normal / total) * 100}%` }} className="bg-ok" />
+              <i style={{ width: `${(row.warn / total) * 100}%` }} className="bg-warn" />
+              <i style={{ width: `${(row.overdue / total) * 100}%` }} className="bg-danger" />
+            </div>
+          </Link>
+        );
+      })}
+      <p className="text-[11px] text-faint">正常 · 预警 · 超期</p>
+    </section>
   );
 }
 
 async function Fine({ userId, query, current }: { userId: string; query: BoardQuery; current: Record<string, string | undefined> }) {
   const data = await panoramaContracts(userId, query);
+  const domain = query.domain && query.domain in DOMAIN_LABEL ? DOMAIN_LABEL[query.domain as DomainKey] : "";
   const chips = [
+    domain ? ["domain", domain] : null,
     query.stage ? ["stage", `阶段：${query.stage}`] : null,
     query.sla ? ["sla", `状态：${query.sla === "overdue" ? "仅看超期" : query.sla}`] : null,
     query.assignee ? ["assignee", "处理人"] : null,
     query.deptId ? ["deptId", "部门"] : null,
-    query.risk ? ["risk", "高风险"] : null,
+    query.centerId ? ["centerId", "中心"] : null,
+    query.tier ? ["tier", `金额档：${query.tier}`] : null,
+    query.risk ? ["risk", `风险：${query.risk}`] : null,
     query.bucket ? ["bucket", "低置信"] : null,
-    query.health ? ["health", query.health] : null,
+    query.band ? ["band", `置信度：${query.band}`] : null,
+    query.health ? ["health", `健康：${query.health}`] : null,
     query.backlog ? ["backlog", "积压"] : null,
     query.inflight ? ["inflight", "在途"] : null,
+    query.fp ? ["fp", "误报合同"] : null,
+    query.formality ? ["formality", query.formality === "fast" ? "秒批" : "阅读不足"] : null,
+    query.missing ? ["missing", "必填缺失"] : null,
+    query.seal ? ["seal", "待用印"] : null,
+    query.day ? ["day", `日期：${query.day}`] : null,
     query.region ? ["region", `区域：${regionName(query.region)}`] : null,
   ].filter((item): item is [string, string] => !!item);
+  const overview = `/m/01${keepQuery(current, { view: "coarse", board: "panorama", stage: null, sla: null, assignee: null, deptId: null, risk: null, bucket: null, band: null, health: null, backlog: null, inflight: null, fp: null, formality: null, missing: null, seal: null, day: null, domain: null, q: null, page: null, region: null })}`;
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link className="btn btn-ghost" href={`/m/01${keepQuery(current, { view: "coarse", board: "panorama", stage: null, sla: null, assignee: null, risk: null, bucket: null, health: null, backlog: null, inflight: null, q: null, page: null })}`}>← 返回全局总览</Link>
-        <div className="text-sm text-muted">全流程全景总览{chips.length ? ` / ${chips.map((chip) => chip[1]).join(" / ")}` : ""} · {data.total} 件</div>
+      <div className="sticky top-14 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--card-line)] bg-[var(--card)] px-3 py-2">
+        <Link className="btn btn-ghost" href={overview}>← 返回全局总览</Link>
+        <nav className="text-sm text-muted">全局总览{domain ? ` / ${domain}` : ""}{chips.length ? ` / ${chips.map((chip) => chip[1]).join(" / ")}` : ""} · {data.total} 件</nav>
       </div>
-      {data.stale ? <p className="rounded bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E]">数据已更新，请刷新。</p> : null}
+      {data.stale ? <p className="rounded bg-warn-tint px-3 py-2 text-xs text-warn-text">数据已更新，请刷新。</p> : null}
       <div className="flex flex-wrap gap-2 text-xs">
         {chips.map((chip) => (
-          <Link key={chip[0]} className="rounded-full border border-[#D1D5DB] bg-[#F3F4F6] px-2 py-1 text-ink" href={`/m/01${keepQuery(current, { [chip[0]]: null, view: "fine", board: "panorama" })}`}>{chip[1]} ×</Link>
+          <Link key={chip[0]} className="rounded-full border border-[var(--card-line)] bg-[var(--brand-tint)] px-2 py-1 text-ink" href={`/m/01${keepQuery(current, { [chip[0]]: null, view: "fine", board: "panorama" })}`}>{chip[1]} ×</Link>
         ))}
-        {chips.length ? <Link className="text-muted" href={`/m/01${keepQuery(current, { view: "fine", board: "panorama", stage: null, sla: null, assignee: null, risk: null, bucket: null, health: null, backlog: null, inflight: null, region: null })}`}>一键清空</Link> : null}
+        {chips.length ? <Link className="text-muted" href={overview.replace("view=coarse", "view=fine")}>一键清空</Link> : null}
       </div>
       <div className="grid gap-2 md:grid-cols-5">
         <Stat label="命中合同" value={`${data.summary.matched} 件`} />
@@ -205,18 +283,18 @@ async function Fine({ userId, query, current }: { userId: string; query: BoardQu
       </div>
       <div className="card overflow-x-auto">
         <table className="w-full text-left text-xs">
-          <thead className="bg-[#F7F5F5] text-muted"><tr>{["合同", "中心 / 部门", "金额", "阶段", "处理人", "停留 / SLA", "风险 / 置信", "操作"].map((head) => <th key={head} className="px-2 py-2 font-medium">{head}</th>)}</tr></thead>
+          <thead className="bg-[var(--brand-tint)] text-muted"><tr>{["合同", "中心 / 部门", "金额", "阶段", "处理人", "停留 / SLA", "风险 / 置信", "操作"].map((head) => <th key={head} className="px-2 py-2 font-medium">{head}</th>)}</tr></thead>
           <tbody>
             {data.items.map((row) => (
-              <tr key={row.contractId} className="border-t border-line">
+              <tr key={row.contractId} className="border-t border-[var(--card-line)]">
                 <td className="px-2 py-2"><div className="font-semibold">{row.name}</div><div className="text-faint">{row.contractNo} · {row.counterparty}</div></td>
                 <td className="px-2 py-2">{row.centerName}<div className="text-faint">{row.departmentName}</div></td>
                 <td className="px-2 py-2">{yuan(row.amount)}<div className="text-faint">{row.amountTier || "未分档"}</div></td>
                 <td className="px-2 py-2">{row.stageName}<div className="text-faint">{row.nodeName}</div></td>
                 <td className="px-2 py-2">{row.assigneeName}</td>
-                <td className="px-2 py-2">{row.dwellDays} 天 {row.state === "overdue" || row.state === "severe" ? <span className="rounded bg-[#FEF2F2] px-1 text-[#DC2626]">! 超期 {row.overdueDays}</span> : row.state === "warn" ? <span className="text-[#D97706]">预警</span> : <span className="text-[#059669]">正常</span>}</td>
-                <td className="px-2 py-2">{row.highOpen ? <span className="text-[#B91C1C]">! {row.highOpen} 未处置</span> : "0"}<div className="text-faint">{row.minConfidence == null ? "无抽取" : `AI ${(row.minConfidence * 100).toFixed(0)}%`}</div></td>
-                <td className="px-2 py-2"><div className="flex gap-1"><Link className="btn btn-ghost" href={`/m/03?id=${row.contractId}`}>合同详情</Link>{row.taskId ? <PostButton url={`/api/v3/approvals/${row.contractId}/urge`} payload={{ taskId: row.taskId }} label="一键催办" /> : null}</div></td>
+                <td className="px-2 py-2">{row.dwellDays} 天 {row.state === "overdue" || row.state === "severe" ? <span className="rounded bg-danger-tint px-1 text-danger">! 超期 {row.overdueDays}</span> : row.state === "warn" ? <span className="text-warn">预警</span> : <span className="text-ok">正常</span>}</td>
+                <td className="px-2 py-2">{row.highOpen ? <span className="text-danger">! {row.highOpen} 未处置</span> : "0"}<div className="text-faint">{row.minConfidence == null ? "无抽取" : `AI ${(row.minConfidence * 100).toFixed(0)}%`}</div></td>
+                <td className="px-2 py-2"><div className="flex gap-1"><Link className="btn btn-ghost" href={`/m/03?id=${row.contractId}&back=${encodeURIComponent(`/m/01${keepQuery(current, { view: "fine", board: "panorama" })}`)}`}>合同详情</Link>{row.taskId ? <PostButton url={`/api/v3/approvals/${row.contractId}/urge`} payload={{ taskId: row.taskId }} label="一键催办" /> : null}</div></td>
               </tr>
             ))}
             {!data.items.length ? <tr><td className="px-3 py-6 text-muted" colSpan={8}>暂无真实业务记录</td></tr> : null}
@@ -231,4 +309,3 @@ async function Fine({ userId, query, current }: { userId: string; query: BoardQu
 function Stat({ label, value }: { label: string; value: string }) {
   return <div className="card p-3"><div className="text-[11px] text-muted">{label}</div><div className="text-lg font-semibold">{value}</div></div>;
 }
-

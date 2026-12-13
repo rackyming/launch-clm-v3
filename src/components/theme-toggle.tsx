@@ -21,7 +21,7 @@ export function ThemeToggle() {
 
   return (
     <div className="inline-flex rounded-md border border-line p-0.5 text-[11px]" role="group" aria-label="浅色或深色科技模式">
-      <button type="button" className={`rounded px-2 py-1 ${theme === "light" ? "border-b-2 border-brand bg-[#F3F4F6] text-ink" : "text-muted"}`} onClick={() => choose("light")}>浅色</button>
+      <button type="button" className={`rounded px-2 py-1 ${theme === "light" ? "border-b-2 border-brand bg-[var(--brand-tint)] text-ink" : "text-muted"}`} onClick={() => choose("light")}>浅色</button>
       <button type="button" className={`rounded px-2 py-1 ${theme === "dark" ? "border-b-2 border-brand text-ink" : "text-muted"}`} onClick={() => choose("dark")}>深色科技</button>
     </div>
   );
