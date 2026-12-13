@@ -20,8 +20,19 @@ export interface ContractScope {
 export type Access = "FULL" | "META" | "REDACTED" | "NONE";
 
 /** Legal-entity × role × participation. ROLE-12 never receives body, attachment text, or amount without a timed grant. */
-export function accessLevel(actor: Actor, contract: ContractScope, now = new Date()): Access {
-  const sameEntity = actor.legalEntityId === contract.legalEntityId;
+export function accessLevel(
+  actor: Actor,
+  contract: ContractScope,
+  now = new Date(),
+  boundary?: string | null,
+  centerWide = false,
+): Access {
+  const base = rawAccessLevel(actor, contract, now, centerWide);
+  return applyBoundary(base, actor, contract, boundary);
+}
+
+function rawAccessLevel(actor: Actor, contract: ContractScope, now: Date, centerWide: boolean): Access {
+  const sameEntity = centerWide || actor.legalEntityId === contract.legalEntityId;
   const assigned = contract.assigneeIds.includes(actor.id) || contract.ownerId === actor.id;
   const grant = actor.bodyGrantUntil && actor.bodyGrantUntil > now;
 
@@ -47,6 +58,14 @@ export function accessLevel(actor: Actor, contract: ContractScope, now = new Dat
     default:
       return "NONE";
   }
+}
+
+function applyBoundary(base: Access, actor: Actor, contract: ContractScope, boundary?: string | null): Access {
+  if (!boundary || base === "NONE" || base === "META" || base === "REDACTED") return base;
+  const assigned = contract.assigneeIds.includes(actor.id) || contract.ownerId === actor.id;
+  if ((boundary === "SELF" || boundary === "ASSIGNED") && !assigned) return "NONE";
+  if (boundary === "DEPARTMENT" && actor.departmentId !== contract.departmentId && !assigned) return "NONE";
+  return base;
 }
 
 export function assertBody(actor: Actor, contract: ContractScope): Result<{ access: Access }> {

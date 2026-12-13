@@ -1,6 +1,9 @@
+import "./load-env";
 import { PrismaClient } from "@prisma/client";
 import { FIELD_DEFS, RULES, CLEAN_EXPORT_CHECKS } from "../src/domain/catalog";
 import { formalityIndex } from "../src/domain/formality";
+import { DEMO_PASSWORD, hashPassword } from "../src/server/password";
+import { upsertCenterDefinitions } from "./provision-centers";
 
 const prisma = new PrismaClient();
 const day = 86400000;
@@ -9,41 +12,82 @@ const now = new Date("2026-12-13T02:00:00+08:00");
 async function main() {
   await wipe();
   await prisma.legalEntity.create({ data: { id: "le-yz", name: "深圳市元征科技股份有限公司", code: "YZ", uscc: "9144030071526726XG" } });
-  const depts = [
-    ["d-sales1", "销售一部"],
-    ["d-market", "销售市场部"],
-    ["d-legal", "法务部"],
-    ["d-finance", "财务部"],
-    ["d-mgmt", "销售管理小组"],
-    ["d-ceo", "总经办"],
-    ["d-admin", "行政部"],
-    ["d-audit", "审计部"],
-    ["d-proc", "流程管理部"],
-    ["d-it", "信息技术部"],
+  await prisma.legalEntity.create({ data: { id: "le-south", name: "元征科技（华南）有限公司", code: "YZ-S", uscc: "91440101MA5C0S0UTH" } });
+  await prisma.legalEntity.create({ data: { id: "le-os", name: "元征国际（海外事业部）", code: "YZ-O", uscc: "91440300MA5C0SOVER" } });
+  const depts: [string, string, string][] = [
+    ["d-sales1", "销售一部", "le-yz"],
+    ["d-market", "销售市场部", "le-yz"],
+    ["d-legal", "法务部", "le-yz"],
+    ["d-finance", "财务部", "le-yz"],
+    ["d-mgmt", "销售管理小组", "le-yz"],
+    ["d-ceo", "总经办", "le-yz"],
+    ["d-admin", "行政部", "le-yz"],
+    ["d-audit", "审计部", "le-yz"],
+    ["d-proc", "流程管理部", "le-yz"],
+    ["d-it", "信息技术部", "le-yz"],
+    ["d-south-sales", "华南销售部", "le-south"],
+    ["d-os-sales", "海外销售部", "le-os"],
   ];
-  for (const [id, name] of depts) await prisma.department.create({ data: { id, name, legalEntityId: "le-yz" } });
+  for (const [id, name, legalEntityId] of depts) await prisma.department.create({ data: { id, name, legalEntityId } });
+  await upsertCenterDefinitions(prisma);
+  await prisma.centerOrgScope.createMany({
+    data: [
+      { id: "scope-hq", centerId: "center-hq", legalEntityId: "le-yz" },
+      { id: "scope-south", centerId: "center-south", legalEntityId: "le-south" },
+      { id: "scope-os", centerId: "center-overseas", legalEntityId: "le-os" },
+    ],
+  });
+  await prisma.centerRoleMap.update({
+    where: { centerId_roleCode: { centerId: "center-south", roleCode: "ROLE-04" } },
+    data: { dataBoundary: "DEPARTMENT" },
+  });
 
-  const users: [string, string, string, string, string, string][] = [
-    ["user-wang", "王晓峰", "ROLE-01", "合同经办人", "d-sales1", "wangxf@launch.com"],
-    ["user-li", "李卫东", "ROLE-02", "业务线负责人", "d-market", "liwd@launch.com"],
-    ["user-zhao", "赵敏", "ROLE-03", "部门经理", "d-market", "zhaom@launch.com"],
-    ["user-chen", "陈静", "ROLE-04", "法务审查人", "d-legal", "chenj@launch.com"],
-    ["user-liu", "刘磊", "ROLE-05", "财务代表", "d-finance", "liul@launch.com"],
-    ["user-huang", "黄兆欢", "ROLE-06", "销售管理小组组长", "d-mgmt", "huangzh@launch.com"],
-    ["user-xu", "徐向民", "ROLE-06", "销售管理小组成员", "d-mgmt", "xuxm@launch.com"],
-    ["user-dong", "董璟华", "ROLE-06", "管理小组成员", "d-mgmt", "dongjh@launch.com"],
-    ["user-sun", "孙健", "ROLE-03", "合同干系人", "d-legal", "sunj@launch.com"],
-    ["user-guo", "郭锋", "ROLE-07", "授权签署人", "d-ceo", "guof@launch.com"],
-    ["user-chair", "刘国柱", "ROLE-06", "董事长", "d-ceo", "liugz@launch.com"],
-    ["user-seal", "周敏", "ROLE-08", "行政印章管理员", "d-admin", "zhoum@launch.com"],
-    ["user-arch", "何倩", "ROLE-09", "档案台账管理员", "d-admin", "heq@launch.com"],
-    ["user-audit", "程驰", "ROLE-10", "审计监管人员", "d-audit", "chengc@launch.com"],
-    ["user-cfg", "林元稳", "ROLE-11", "业务配置管理员", "d-proc", "linyw@launch.com"],
-    ["user-it", "石彦琛", "ROLE-12", "IT 运维与安全管理员", "d-it", "shiyz@launch.com"],
+  const users: [string, string, string, string, string, string, string, string, string][] = [
+    ["user-wang", "王晓峰", "ROLE-01", "合同经办人", "d-sales1", "le-yz", "wangxf@launch.com", "center-hq", "USER"],
+    ["user-li", "李卫东", "ROLE-02", "业务线负责人", "d-market", "le-yz", "liwd@launch.com", "center-hq", "USER"],
+    ["user-zhao", "赵敏", "ROLE-03", "部门经理", "d-market", "le-yz", "zhaom@launch.com", "center-hq", "USER"],
+    ["user-chen", "陈静", "ROLE-04", "法务审查人", "d-legal", "le-yz", "chenj@launch.com", "center-hq", "USER"],
+    ["user-liu", "刘磊", "ROLE-05", "财务代表", "d-finance", "le-yz", "liul@launch.com", "center-hq", "USER"],
+    ["user-huang", "黄兆欢", "ROLE-06", "销售管理小组组长", "d-mgmt", "le-yz", "huangzh@launch.com", "center-hq", "USER"],
+    ["user-xu", "徐向民", "ROLE-06", "销售管理小组成员", "d-mgmt", "le-yz", "xuxm@launch.com", "center-hq", "USER"],
+    ["user-dong", "董璟华", "ROLE-06", "管理小组成员", "d-mgmt", "le-yz", "dongjh@launch.com", "center-hq", "USER"],
+    ["user-sun", "孙健", "ROLE-03", "合同干系人", "d-legal", "le-yz", "sunj@launch.com", "center-hq", "USER"],
+    ["user-guo", "郭锋", "ROLE-07", "授权签署人", "d-ceo", "le-yz", "guof@launch.com", "center-hq", "USER"],
+    ["user-chair", "刘国柱", "ROLE-06", "董事长", "d-ceo", "le-yz", "liugz@launch.com", "center-hq", "USER"],
+    ["user-seal", "周敏", "ROLE-08", "行政印章管理员", "d-admin", "le-yz", "zhoum@launch.com", "center-hq", "USER"],
+    ["user-arch", "何倩", "ROLE-09", "档案台账管理员", "d-admin", "le-yz", "heq@launch.com", "center-hq", "USER"],
+    ["user-audit", "程驰", "ROLE-10", "审计监管人员", "d-audit", "le-yz", "chengc@launch.com", "center-hq", "USER"],
+    ["user-cfg", "林元稳", "ROLE-11", "业务配置管理员", "d-proc", "le-yz", "linyw@launch.com", "center-hq", "USER"],
+    ["user-it", "石彦琛", "ROLE-12", "IT 运维与安全管理员", "d-it", "le-yz", "shiyz@launch.com", "center-hq", "USER"],
+    ["user-super", "赵衡", "ROLE-10", "超级管理员", "d-audit", "le-yz", "super@launch.com", "center-hq", "SUPER_ADMIN"],
+    ["user-admin-hq", "周启明", "ROLE-10", "总部中心管理员", "d-admin", "le-yz", "admin.hq@launch.com", "center-hq", "CENTER_ADMIN"],
+    ["user-admin-south", "陈启南", "ROLE-10", "华南中心管理员", "d-south-sales", "le-south", "admin.south@launch.com", "center-south", "CENTER_ADMIN"],
+    ["user-south", "王华南", "ROLE-01", "华南合同经办人", "d-south-sales", "le-south", "south.wang@launch.com", "center-south", "USER"],
+    ["user-admin-os", "林海", "ROLE-10", "海外中心管理员", "d-os-sales", "le-os", "admin.os@launch.com", "center-overseas", "CENTER_ADMIN"],
+    ["user-os", "王海外", "ROLE-01", "海外合同经办人", "d-os-sales", "le-os", "os.wang@launch.com", "center-overseas", "USER"],
   ];
-  for (const [id, name, roleCode, title, departmentId, email] of users) {
-    await prisma.user.create({ data: { id, name, roleCode, title, departmentId, legalEntityId: "le-yz", email } });
+  const whitelist = JSON.stringify(["ROLE-01", "ROLE-02", "ROLE-03", "ROLE-04", "ROLE-05", "ROLE-06", "ROLE-07", "ROLE-08", "ROLE-09", "ROLE-10"]);
+  for (const [id, name, roleCode, title, departmentId, legalEntityId, email, homeCenterId, accountKind] of users) {
+    const password = hashPassword(DEMO_PASSWORD);
+    await prisma.user.create({
+      data: { id, name, roleCode, title, departmentId, legalEntityId, email, homeCenterId, accountKind, passwordHash: password.hash, passwordSalt: password.salt },
+    });
   }
+  await prisma.centerAdminScope.createMany({
+    data: [
+      { id: "adm-hq", userId: "user-admin-hq", centerId: "center-hq", roleWhitelist: whitelist },
+      { id: "adm-south", userId: "user-admin-south", centerId: "center-south", roleWhitelist: whitelist },
+      { id: "adm-os", userId: "user-admin-os", centerId: "center-overseas", roleWhitelist: whitelist },
+    ],
+  });
+  await prisma.centerUserAccess.createMany({
+    data: [
+      { id: "acc-chen-south", userId: "user-chen", centerId: "center-south", scope: "READ", grantedBy: "user-super", reason: "集团法务跨中心查阅" },
+      { id: "acc-chen-os", userId: "user-chen", centerId: "center-overseas", scope: "READ", grantedBy: "user-super", reason: "集团法务跨中心查阅" },
+      { id: "acc-chair-south", userId: "user-chair", centerId: "center-south", scope: "SWITCH", grantedBy: "user-super", reason: "高管切换华南" },
+      { id: "acc-chair-os", userId: "user-chair", centerId: "center-overseas", scope: "SWITCH", grantedBy: "user-super", reason: "高管切换海外" },
+    ],
+  });
 
   const parties: [string, string, string, boolean, boolean][] = [
     ["cp-byd", "比亚迪汽车工业有限公司", "91440300715200001A", true, true],
@@ -599,13 +643,59 @@ async function main() {
   await prisma.delegation.create({ data: { id: "del-1", fromId: "user-huang", toId: "user-dong", scope: "销售管理小组投票", until: "2026-12-31", status: "PAUSED" } });
   await prisma.orgSyncLog.create({ data: { id: "org-1", source: "local-snapshot", summary: "启动时载入 16 名用户 / 10 个部门，未配置 HR_SYNC_URL" } });
 
-  console.log("seeded 元征合同风控 V3.0");
+  await contract({
+    id: "c-south",
+    contractNo: "YZ-HN-2026-0001",
+    name: "华南分子公司门店维保协议",
+    ownerId: "user-south",
+    departmentId: "d-south-sales",
+    legalEntityId: "le-south",
+    centerId: "center-south",
+    categoryL1: "销售",
+    categoryL2: "产品与服务销售合同",
+    relationType: "NEW",
+    pricingMode: "FIXED",
+    originalAmount: 128000,
+    approvalAmount: 128000,
+    amountTier: "MID_100K_500K",
+    status: "PERFORMING",
+    currentNode: "NODE-11",
+    businessLine: "SALES",
+    background: "华南分子公司独立台账，总部默认不可见。",
+    bodyText: "甲方：广州市粤驰汽车服务有限公司\n乙方：元征科技（华南）有限公司\n门店维保服务。质保、验收、发票、违约、付款条款齐备。",
+  });
+  await link("c-south", "cp-yuechi");
+  await contract({
+    id: "c-os",
+    contractNo: "YZ-OS-2026-0001",
+    name: "海外事业部经销协议",
+    ownerId: "user-os",
+    departmentId: "d-os-sales",
+    legalEntityId: "le-os",
+    centerId: "center-overseas",
+    categoryL1: "销售",
+    categoryL2: "经销商协议",
+    relationType: "NEW",
+    pricingMode: "FRAMEWORK",
+    estimatedCap: 860000,
+    approvalAmount: 860000,
+    amountTier: "GE_500K",
+    status: "PERFORMING",
+    currentNode: "NODE-11",
+    businessLine: "SALES",
+    background: "海外事业部独立台账。",
+    bodyText: "甲方：吉利汽车有限公司\n乙方：元征国际（海外事业部）\n经销框架。质保、验收、发票、违约、付款条款齐备。",
+  });
+  await link("c-os", "cp-geely");
+
+  console.log(`seeded 元征合同风控 V3.0 · centers hq/south/overseas · demo password ${DEMO_PASSWORD}`);
 }
 
 async function contract(data: Record<string, unknown>) {
   await prisma.contract.create({
     data: {
       legalEntityId: "le-yz",
+      centerId: "center-hq",
       currency: "CNY",
       roundNo: 1,
       versionNo: 1,
@@ -622,13 +712,14 @@ async function link(contractId: string, counterpartyId: string) {
 
 async function wipe() {
   const models = [
+    "session", "centerUserAccess", "centerAdminScope", "centerRoleMap", "centerOrgScope",
     "idempotencyKey", "orgSyncLog", "auditEvent", "notificationEvent", "handover", "delegation", "borrowRecord", "acceptanceRecord",
     "formalitySignal", "aiFeedback", "dispositionLog", "nonHitItem", "riskItem", "riskPackage", "approvalOpinion", "approvalTask",
     "approvalInstance", "readSession", "contractField", "clause", "contractParty", "diffItem", "counterpartyReturn", "cleanExport",
     "finalLock", "amountCheck", "printBatch", "sealRecord", "scanCheck", "archiveRecord", "performancePlan", "financeTxn", "invoice",
     "contractRelation", "performanceIssue", "riskReport", "dingtalkCard", "importItem", "importBatch", "creditSnapshot", "monitoringAlert",
     "whitelistField", "routeConfig", "matrixBinding", "ruleBacktest", "ruleCandidate", "ruleDef", "integrationConfig", "contract",
-    "counterparty", "user", "department", "legalEntity",
+    "counterparty", "user", "department", "legalEntity", "center",
   ] as const;
   for (const model of models) {
     await (prisma[model] as { deleteMany: () => Promise<unknown> }).deleteMany();

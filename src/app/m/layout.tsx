@@ -1,17 +1,24 @@
-import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { Shell } from "@/components/shell";
+import { resolvePageAuth } from "@/server/page-auth";
 import { currentUser, listUsers } from "@/server/queries";
 
 export const dynamic = "force-dynamic";
 
 export default async function ModuleLayout({ children }: { children: React.ReactNode }) {
-  const jar = await cookies();
-  const userId = jar.get("yz_user")?.value || "user-li";
-  const [user, users] = await Promise.all([currentUser(userId), listUsers()]);
+  const auth = await resolvePageAuth();
+  if (!auth.userId) redirect("/login");
+  const user = await currentUser(auth.userId);
+  const users = auth.mode === "demo" ? await listUsers() : [];
   return (
-    <Shell user={user} users={users.map((item) => ({ id: item.id, name: item.name, roleCode: item.roleCode, title: item.title }))}>
+    <Shell
+      demo={auth.mode === "demo"}
+      user={user}
+      users={users.map((item) => ({ id: item.id, name: item.name, roleCode: item.roleCode, title: item.title }))}
+      center={auth.center ? { code: auth.center.code, name: auth.center.name, brandTitle: auth.center.brandTitle, brandSubtitle: auth.center.brandSubtitle } : null}
+      centers={auth.centers.map((item) => ({ code: item.code, name: item.name }))}
+    >
       {children}
     </Shell>
   );
 }
-

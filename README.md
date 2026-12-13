@@ -10,7 +10,17 @@ npm run setup
 npm run dev
 ```
 
-浏览器打开 [http://localhost:3000](http://localhost:3000)。默认进入李卫东（ROLE-02）的工作台。右上角可以切换 ROLE-01 至 ROLE-12。
+浏览器打开 [http://localhost:3000](http://localhost:3000)。
+
+默认 `AUTH_MODE=production`（或留空）走多中心密码登录：`/login` 选择中心，或直接打开 `/c/hq/login`、`/c/south/login`、`/c/overseas/login`。种子账号密码是 `Demo#Center2026`，例如总部李卫东 `liwd@launch.com`、华南经办 `south.wang@launch.com`、集团法务 `chenj@launch.com`（可只读进入华南和海外）。
+
+本地沿用原来的免密切换时：
+
+```bash
+AUTH_MODE=demo npm run dev
+```
+
+演示模式仍默认进入李卫东（ROLE-02），右上角可以切换 ROLE-01 至 ROLE-12。架构、接口和 `115.190.228.16` 部署步骤见 [docs/multi-center-auth-design.md](docs/multi-center-auth-design.md)。
 
 常用入口：
 

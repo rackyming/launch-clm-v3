@@ -1,4 +1,5 @@
-import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { resolvePageAuth } from "@/server/page-auth";
 import { Workbench } from "@/views/workbench";
 import { Initiate } from "@/views/initiate";
 import { ReviewDesk } from "@/views/review";
@@ -11,8 +12,9 @@ export const dynamic = "force-dynamic";
 export default async function ModulePage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<{ id?: string; q?: string }> }) {
   const { code } = await params;
   const query = await searchParams;
-  const jar = await cookies();
-  const userId = jar.get("yz_user")?.value || "user-li";
+  const auth = await resolvePageAuth();
+  if (!auth.userId) redirect("/login");
+  const userId = auth.userId;
   const id = query.id;
   if (code === "01") return <Workbench userId={userId} />;
   if (code === "02") return <Initiate userId={userId} id={id || "c-weichai"} />;

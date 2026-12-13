@@ -287,6 +287,12 @@ describe("permissions, clean export, diff, rules, state", () => {
     const redacted = redactContract("REDACTED", { bodyText: "机密", approvalAmount: 10, originalAmount: 10, estimatedCap: 10 });
     expect(redacted.approvalAmount).toBeNull();
     expect(redacted.bodyText).toContain("无正文权");
+    expect(accessLevel(actor("ROLE-04"), { ...contract, departmentId: "d-other" }, new Date(), "DEPARTMENT")).toBe("NONE");
+    expect(accessLevel(actor("ROLE-04"), contract, new Date(), "DEPARTMENT")).toBe("FULL");
+    expect(accessLevel(actor("ROLE-04"), { ...contract, legalEntityId: "le-other" })).toBe("NONE");
+    expect(accessLevel(actor("ROLE-04"), { ...contract, legalEntityId: "le-other" }, new Date(), null, true)).toBe("FULL");
+    expect(accessLevel(actor("ROLE-12"), contract, new Date(), "ENTITY", true)).toBe("REDACTED");
+    expect(accessLevel(actor("ROLE-01"), contract, new Date(), "ASSIGNED", true)).toBe("NONE");
   });
 
   it("blocks a clean export that still contains internal residue or a same-person review", () => {

@@ -14,15 +14,14 @@ import { getUiMode } from "@/server/ui-mode";
 import { Denied } from "./initiate";
 import { SIG_WEIGHTS } from "@/domain/catalog";
 
-function money(actor: { id: string; roleCode: string; departmentId: string; legalEntityId: string }, contract: { id: string; ownerId: string; departmentId: string; legalEntityId: string; approvalAmount: number | null }) {
-  const access = accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] });
+function money(actor: { id: string; roleCode: string; departmentId: string; legalEntityId: string }, contract: { id: string; ownerId: string; departmentId: string; legalEntityId: string; approvalAmount: number | null }, centerWide = false) {
+  const access = accessLevel(actor, { ...contract, assigneeIds: [contract.ownerId] }, new Date(), null, centerWide);
   return access === "FULL" ? yuan(contract.approvalAmount) : "无金额权";
 }
 
 export async function Detail({ userId, id = "c-byd" }: { userId: string; id?: string }) {
   const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
-  if (!detail) return <Denied />;
-  if (detail.access !== "FULL") return <Denied access={detail.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const chain = [
     ...contract.relationsIn.map((rel) => `${rel.type} ← ${rel.fromId}`),
@@ -87,7 +86,7 @@ export async function Seal({ userId }: { userId: string }) {
       {ready.map((contract) => (
         <section key={contract.id} className="card p-4 text-sm">
           <div className="font-semibold">{contract.name}</div>
-          <div className="text-xs text-slate-500">{contract.contractNo} · {contract.finalCode} · {money(bundle.actor, contract)}</div>
+          <div className="text-xs text-slate-500">{contract.contractNo} · {contract.finalCode} · {money(bundle.actor, contract, bundle.centerWide)}</div>
           <div className="mt-2 flex gap-2">
             <PostButton url={`/api/v3/seal/${contract.id}/print`} payload={{ copies: 2 }} label="打印逐页二维码" />
             <PostButton url={`/api/v3/seal/${contract.id}/register`} payload={{ note: "核验主体、授权、版本、页数后用印" }} label="登记用印" tone="ghost" />
@@ -127,7 +126,7 @@ export async function Archive({ userId }: { userId: string }) {
 
 export async function Performance({ userId, id = "c-dealer" }: { userId: string; id?: string }) {
   const detail = await contractDetail(userId, id);
-  if (!detail || detail.access !== "FULL") return <Denied access={detail?.access} />;
+  if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
   const received = contract.finances.filter((txn) => txn.direction === "IN").reduce((sum, txn) => sum + txn.amount, 0);
   return (
@@ -329,6 +328,7 @@ export async function Routes({ userId }: { userId: string }) {
 
 export async function Org({ userId }: { userId: string }) {
   const [bundle, users, mode] = await Promise.all([dashboardBundle(userId), listUsers(), getUiMode(userId)]);
+  const { CenterAdminSection } = await import("./center-admin");
   const deptModes = parseDeptModes(bundle.configs.find((item) => item.key === "org.deptMode")?.value);
   const matrix = readAclMatrix(bundle.configs.find((item) => item.key === "acl.matrix")?.value);
   const members = users.map((user) => ({ id: user.id, name: user.name, title: user.title, roleCode: user.roleCode, departmentId: user.departmentId, departmentName: user.department.name }));
@@ -348,10 +348,11 @@ export async function Org({ userId }: { userId: string }) {
         <div>
           <div className="text-xs font-semibold text-action">M-21 组织权限</div>
           <h1 className="text-lg font-semibold">角色与权限配置</h1>
-          <p className="text-sm text-slate-500">法人 × 角色 × 参与关系。ROLE-12 默认无正文、附件、金额。临时授权写入 bodyGrantUntil。ROLE-11 / ROLE-12 不能产生业务审批结论。</p>
+          <p className="text-sm text-slate-500">法人 × 角色 × 参与关系，并按登录中心隔离。ROLE-12 默认无正文、附件、金额。中心管理员只能管理本中心用户、角色白名单和进入本中心的授权。ROLE-11 / ROLE-12 不能产生业务审批结论。</p>
         </div>
         <ModeToggle mode={mode} />
       </div>
+      <CenterAdminSection userId={userId} />
       {mode === "visual" ? (
         <OrgBoard
           departments={departments}
@@ -387,10 +388,10 @@ export async function Org({ userId }: { userId: string }) {
             </table>
           </section>
           <AclMatrix initial={matrix} initialRole={bundle.actor.roleCode} canEdit={canEditMatrix} variant="table" />
-          <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />
-          <div className="text-xs text-slate-400">{bundle.syncs[0]?.summary}</div>
         </div>
       )}
+      <PostButton url="/api/v3/admin/hr-sync" label="执行 HR 组织同步" tone="ghost" />
+      <div className="text-xs text-slate-400">{bundle.syncs[0]?.summary}</div>
     </div>
   );
 }
