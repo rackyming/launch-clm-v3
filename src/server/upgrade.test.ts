@@ -226,4 +226,96 @@ describe("menu, panorama, audit and guarded flows", () => {
     expect(hidden.status).toBe(403);
     await expect(prisma.auditEvent.deleteMany()).rejects.toThrow(/append-only/);
   });
+
+  it("serves six live domains and fourteen role desks without demo numbers", async () => {
+    const denied = await handleApi({ method: "GET", path: "panorama/domains", userId: "user-wang" });
+    expect(denied.status).toBe(403);
+    await prisma.formalitySignal.create({
+      data: { id: "sig-live", userId: "user-chen", userName: "陈静", contractId: "c-live", sig01: 0.1, sig02: 0.9, sig03: 0, sig04: 0, sig05: 0, sig06: 0.8, indexScore: 0.2 },
+    });
+    await prisma.aiFeedback.create({
+      data: { id: "fb-live", riskItemId: "risk-live", userId: "user-chen", type: "FALSE_POSITIVE", fpReason: "行业惯例且已有其他约束" },
+    });
+    await prisma.contract.create({
+      data: {
+        id: "c-seal",
+        contractNo: "YZ-XS-UP-SEAL",
+        name: "待用印合同",
+        legalEntityId: "le-yz",
+        departmentId: "d-sales",
+        ownerId: "user-wang",
+        centerId: "center-hq",
+        categoryL1: "销售",
+        categoryL2: "产品与服务销售合同",
+        relationType: "NEW",
+        pricingMode: "FIXED",
+        approvalAmount: 800000,
+        amountTier: "GE_500K",
+        status: "SEALING",
+        businessLine: "SALES",
+        background: "用印",
+        bodyText: "正文",
+      },
+    });
+    const domains = await handleApi({ method: "GET", path: "panorama/domains", userId: "user-super" });
+    const executive = await handleApi({ method: "GET", path: "panorama/executive", userId: "user-super" });
+    expect(domains.body.ok && executive.body.ok).toBe(true);
+    if (!domains.body.ok || !executive.body.ok) return;
+    const payload = domains.body.data as {
+      domains: {
+        inflight: { count: number; overdueCount: number; spark7: unknown[]; spark30: unknown[]; tiers: { count: number }[] };
+        pipeline: { stages: { key: string; count: number }[] };
+        rules: { fastApprove: number; lowRead: number; falsePositives: number; falsePositiveRate: number | null };
+        fields: { slots: number };
+        closure: { pendingSeal: number; auditToday: number; deniedToday: number };
+      };
+    };
+    const kpi = (executive.body.data as { kpi: { inFlight: number }; domains: { inflight: { count: number } } });
+    expect(payload.domains.inflight.count).toBe(kpi.kpi.inFlight);
+    expect(payload.domains.inflight.count).toBe(kpi.domains.inflight.count);
+    expect(payload.domains.inflight.spark7).toHaveLength(7);
+    expect(payload.domains.inflight.spark30).toHaveLength(30);
+    expect(payload.domains.inflight.tiers.reduce((sum, tier) => sum + tier.count, 0)).toBe(payload.domains.inflight.count);
+    expect(payload.domains.pipeline.stages).toHaveLength(5);
+    expect(payload.domains.pipeline.stages.filter((stage) => stage.key !== "closed").reduce((sum, stage) => sum + stage.count, 0)).toBe(payload.domains.inflight.count);
+    expect(payload.domains.fields.slots).toBe(18);
+    expect(payload.domains.rules.fastApprove).toBeGreaterThan(0);
+    expect(payload.domains.rules.lowRead).toBeGreaterThan(0);
+    expect(payload.domains.rules.falsePositives).toBeGreaterThan(0);
+    expect(payload.domains.rules.falsePositiveRate).not.toBeNull();
+    expect(payload.domains.closure.pendingSeal).toBeGreaterThan(0);
+    const overdue = await handleApi({ method: "GET", path: "panorama/contracts", userId: "user-super", query: { inflight: "1", sla: "overdue" } });
+    if (!overdue.body.ok) throw new Error("overdue drill");
+    expect((overdue.body.data as { total: number }).total).toBe(payload.domains.inflight.overdueCount);
+    const seal = await handleApi({ method: "GET", path: "panorama/contracts", userId: "user-super", query: { inflight: "1", seal: "pending" } });
+    if (!seal.body.ok) throw new Error("seal drill");
+    expect((seal.body.data as { total: number }).total).toBe(payload.domains.closure.pendingSeal);
+    const families: Record<string, string> = {
+      "user-wang": "initiate",
+      "user-li": "initiate",
+      "user-chen": "review",
+      "user-liu": "decision",
+      "user-huang": "decision",
+      "user-audit": "decision",
+      "user-cfg": "govern",
+      "user-it": "govern",
+      "user-super": "govern",
+      "user-ca": "govern",
+    };
+    for (const [userId, family] of Object.entries(families)) {
+      const desk = await handleApi({ method: "GET", path: "workbench/role", userId });
+      expect(desk.body.ok).toBe(true);
+      if (!desk.body.ok) return;
+      const body = desk.body.data as { family: string; primary: { label: string }; metrics: { key: string; value: number | string }[]; readModules: string[] };
+      expect(body.family).toBe(family);
+      expect(body.primary.label.length).toBeGreaterThan(0);
+      expect(body.metrics.length).toBeGreaterThan(0);
+      expect(body.readModules.length).toBeGreaterThan(0);
+    }
+    const clerk = await handleApi({ method: "GET", path: "workbench/role", userId: "user-wang" });
+    if (!clerk.body.ok) throw new Error("clerk desk");
+    const owned = (clerk.body.data as { primary: { label: string }; metrics: { key: string; value: number }[] });
+    expect(owned.primary.label).toBe("+ 发起合同审查");
+    expect(owned.metrics.find((item) => item.key === "owned")?.value).toBeGreaterThan(0);
+  });
 });
