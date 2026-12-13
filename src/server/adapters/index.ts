@@ -1,4 +1,5 @@
 import { OUR_COMPANY } from "@/domain/catalog";
+import { recordIntegration } from "../integration-log";
 import { INITIATE_FIELDS } from "@/domain/initiate-fields";
 import type { LlmReview } from "@/domain/rules";
 
@@ -126,6 +127,13 @@ function localExtract(text: string): ExtractedField[] {
 }
 
 export async function qccLookup(input: { name: string; uscc: string }): Promise<QccProfile> {
+  const started = Date.now();
+  const profile = await qccLookupInner(input);
+  await recordIntegration({ provider: "qcc", operation: "lookup", ok: true, degraded: profile.degraded, latencyMs: Date.now() - started, detail: profile.source });
+  return profile;
+}
+
+async function qccLookupInner(input: { name: string; uscc: string }): Promise<QccProfile> {
   const base = process.env.QICHACHA_BASE_URL;
   if (!base) {
     const risky = /异常|失信|空壳/.test(input.name);
@@ -194,6 +202,13 @@ export async function pushDingtalk(card: { id: string; title: string; userId: st
 }
 
 export async function hrSync() {
+  const started = Date.now();
+  const result = await hrSyncInner();
+  await recordIntegration({ provider: "hr", operation: "sync", ok: true, degraded: result.source.includes("degraded"), latencyMs: Date.now() - started, detail: result.note });
+  return result;
+}
+
+async function hrSyncInner() {
   const url = process.env.HR_SYNC_URL;
   if (!url) {
     return { source: "local-snapshot", changed: 0, note: "未配置 HR_SYNC_URL，使用本系统组织快照。" };
@@ -209,6 +224,13 @@ export async function hrSync() {
 }
 
 export async function ocrPages(pages: { pageNo: number; expected: string; actual: string }[]) {
+  const started = Date.now();
+  const result = await ocrPagesInner(pages);
+  await recordIntegration({ provider: "ocr", operation: "compare", ok: true, degraded: false, latencyMs: Date.now() - started, detail: result.provider });
+  return result;
+}
+
+async function ocrPagesInner(pages: { pageNo: number; expected: string; actual: string }[]) {
   const base = process.env.OCR_BASE_URL;
   if (base) {
     try {

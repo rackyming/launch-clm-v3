@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Sparkline } from "@/components/tech-viz";
 
 const toneDot: Record<string, string> = {
   ok: "bg-ok",
@@ -24,6 +25,7 @@ export function DrilldownMetric({
   hint,
   tone = "muted",
   alert = false,
+  spark,
 }: {
   href: string;
   label: string;
@@ -31,9 +33,10 @@ export function DrilldownMetric({
   hint?: string;
   tone?: "ok" | "warn" | "danger" | "progress" | "muted";
   alert?: boolean;
+  spark?: number[];
 }) {
   return (
-    <Link href={href} className="card group relative block cursor-pointer p-3 transition hover:-translate-y-0.5 hover:bg-[#F3F4F6]">
+    <Link href={href} className="card group relative block cursor-pointer p-3 transition hover:-translate-y-0.5 hover:bg-canvas">
       <span className="absolute right-2 top-2 text-[11px] text-faint group-hover:text-ink" aria-hidden>↘</span>
       <div className="flex items-center gap-1 text-[11px] text-muted">
         <i className={`inline-block h-1.5 w-1.5 rounded-full ${toneDot[tone]}`} />
@@ -41,6 +44,7 @@ export function DrilldownMetric({
         {label}
       </div>
       <div className="mt-1 text-2xl font-semibold text-ink">{value}</div>
+      {spark ? <Sparkline values={spark} /> : null}
       {hint ? <div className="mt-1 text-[11px] text-faint">{hint}</div> : null}
     </Link>
   );

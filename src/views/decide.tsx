@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { ApprovalPanel } from "@/components/approval-flow";
 import { JsonForm, PostButton, ReadGate } from "@/components/client";
+import { DrillHeader } from "@/components/drill-header";
 import { ModeToggle } from "@/components/mode-toggle";
 import { yuan } from "@/components/ui";
 import { contractDetail, listUsers } from "@/server/queries";
 import { getUiMode } from "@/server/ui-mode";
 import { Denied } from "./initiate";
 
-export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: string }) {
+export async function Decision({ userId, id, back }: { userId: string; id: string; back?: string }) {
   const [detail, mode, people] = await Promise.all([contractDetail(userId, id), getUiMode(userId), listUsers()]);
   if (!detail || detail.scopeDenied || detail.access !== "FULL") return <Denied access={detail?.scopeDenied ? "SCOPE" : detail?.access} />;
   const contract = detail.contract;
@@ -17,19 +18,18 @@ export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: 
   const voted = votes.filter((task) => task.status === "DONE").length;
   const countersign = detail.opinions.filter((opinion) => opinion.kind === "COUNTERSIGN");
   const high = contract.risks.filter((risk) => risk.level === "HIGH");
+  const names = new Map(people.map((person) => [person.id, `${person.name} · ${person.title}`]));
+  const card = contract.cards.find((item) => item.taskId === myTask?.id) || contract.cards.find((item) => item.userId === userId);
   return (
     <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-xs font-semibold text-action">M-05 审批决策页 · {contract.name}</div>
-          <p className="text-xs text-slate-500">{contract.contractNo} · 本系统是唯一主审批引擎，钉钉只同步结论</p>
-        </div>
+      <DrillHeader eyebrow="M-05 审批决策" title={contract.name} back={back || "/m/05"} meta={`${contract.contractNo} · 本系统是唯一主审批引擎，钉钉只同步结论`} />
+      <div className="flex items-start justify-end gap-3">
         <div className="flex flex-col items-end gap-2">
           <ModeToggle mode={mode} />
           <div className="flex gap-2">
             <span className="tag bg-amber-50 text-amber-700">{contract.tierLabel}</span>
-            {contract.urgent ? <span className="tag bg-red-50 text-red-600">加急</span> : null}
-            <Link className="btn btn-ghost" href="/mobile/dingtalk/card-huang">钉钉卡片</Link>
+            {contract.urgent ? <span className="tag bg-warn-tint text-warn">! 加急</span> : null}
+            {card ? <Link className="btn btn-ghost" href={`/m/06?id=${card.id}`}>我的决策卡</Link> : null}
           </div>
         </div>
       </div>
@@ -67,16 +67,16 @@ export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: 
             <p className="mt-2 text-sm text-slate-600">{contract.background}</p>
           </ReadGate>
           <section className="card p-4">
-            <h2 className="mb-2 text-sm font-semibold text-red-700">红线区</h2>
+            <h2 className="mb-2 text-sm font-semibold">! 红线区</h2>
             {high.map((risk) => (
-              <div key={risk.id} className="mb-2 rounded-lg border border-red-100 bg-red-50 p-3 text-sm">
+              <div key={risk.id} className="mb-2 rounded-lg border border-danger-line bg-danger-tint p-3 text-sm">
                 <div className="font-semibold">已接受风险 · {risk.ruleCode} {risk.title}</div>
                 <p className="text-slate-600">{risk.detail}</p>
                 <p className="text-xs text-slate-500">处置：{risk.reason || "待决策人表态"}</p>
               </div>
             ))}
             {contract.diffs.filter((diff) => diff.status === "PENDING" && diff.riskLevel === "HIGH").map((diff) => (
-              <div key={diff.id} className="mb-2 rounded-lg border border-red-100 bg-white p-3 text-sm">
+              <div key={diff.id} className="mb-2 rounded-lg border border-line bg-card p-3 text-sm">
                 <div className="font-semibold">待处置回传差异 · 第 {diff.clauseNo} 条</div>
                 <p>{diff.aiComment}</p>
               </div>
@@ -112,7 +112,7 @@ export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: 
             </div>
             {votes.map((task) => (
               <div key={task.id} className="flex items-center justify-between border-t border-slate-100 py-2 text-xs">
-                <span>{task.assigneeId === "user-huang" ? "黄兆欢 · 组长" : task.assigneeId === "user-xu" ? "徐向民 · 成员" : "董璟华 · 成员"} {task.isChair ? "" : ""}</span>
+                <span>{names.get(task.assigneeId) || "审批人"}{task.isChair ? " · 组长" : ""}</span>
                 <span>{task.status === "DONE" ? "已投票 · 锁定" : task.assigneeId === userId ? "待我投票" : "催办"}</span>
               </div>
             ))}
@@ -129,10 +129,9 @@ export async function Decision({ userId, id = "c-byd" }: { userId: string; id?: 
                     { name: "reason", label: "理由（反对 / 否决必填）", placeholder: "填写与他人不同的理由" },
                   ]}
                 />
-                <PostButton url="/api/v3/dingtalk/callback" payload={{ cardId: "card-huang", action: "AGREE", requestId: `demo-${Date.now()}` }} label="模拟钉钉卡片点同意" tone="ghost" reload={false} />
-                <p className="text-xs text-slate-400">卡片点同意时若阅读未满 15 秒，会拉起内嵌 H5，而不是直接写结论。</p>
+                <p className="text-xs text-muted">同意前需展开背景并读满门槛。决策卡从「我的决策卡」进入，回调必须带签名头。</p>
               </div>
-            ) : <p className="mt-3 text-xs text-slate-500">当前角色没有待投票任务。切换到黄兆欢（组长）或董璟华可投票。</p>}
+            ) : <p className="mt-3 text-xs text-muted">当前账号没有待投票任务。</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               {votes.filter((task) => task.status === "PENDING" && task.assigneeId !== userId).map((task) => (
                 <PostButton key={task.id} url="/api/v3/approvals/x/urge" payload={{ taskId: task.id }} label={`催办`} tone="ghost" />

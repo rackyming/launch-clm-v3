@@ -1,5 +1,5 @@
 import { ACL_VERBS, cellLocked, defaultAclMatrix, readAclMatrix, sanitizeAclMatrix, visibleModuleCodes, type AclMatrix } from "@/domain/acl-matrix";
-import { audit, cfg, loadActor, setCfg } from "./access";
+import { assertVerb, audit, cfg, setCfg } from "./access";
 import { ApiError } from "./http";
 
 const VERSION_KEY = "acl.matrix.version";
@@ -25,9 +25,7 @@ export function previewVisible(roleCode: string, matrix: unknown) {
 }
 
 export async function saveAclMatrixGoverned(userId: string, input: { matrix: unknown; reason?: string; baseVersion?: number }) {
-  const actor = await loadActor(userId);
-  const allowed = actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-11";
-  if (!allowed) throw new ApiError("ERR-AUTH-004", 403);
+  const actor = await assertVerb(userId, "M-21", "config", "ERR-AUTH-004");
   const reason = (input.reason || "").trim();
   if (reason.length < 5 || reason.length > 200) throw new ApiError("ERR-AUTH-003", 422, "变更原因需 5–200 字");
   const current = await aclVersion();

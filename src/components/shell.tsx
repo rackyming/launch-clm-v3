@@ -41,7 +41,7 @@ export function Shell({
           </form>
           {multiCenter && center ? <CenterSwitch centers={centers.length ? centers : [center]} current={center.code} /> : null}
           <ThemeToggle />
-          {demo ? <RoleSwitch users={users} current={user?.id || "user-li"} /> : <LogoutButton />}
+          {demo ? <RoleSwitch users={users} current={user?.id || ""} /> : <LogoutButton />}
           <div className="text-right text-xs leading-4">
             <div className="font-semibold text-ink">{user?.name}</div>
             <div className="text-slate-400">

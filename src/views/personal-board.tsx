@@ -59,6 +59,69 @@ function Coarse({ board, current, mode }: { board: Awaited<ReturnType<typeof wor
           </Link>
         ))}
       </div>
+      {board.variant === "config" && board.config ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-4">
+            <Link href="/m/18?status=review" className="card p-3">
+              <div className="text-[11px] text-muted">待我复核</div>
+              <div className="text-2xl font-semibold">{board.config.pendingReview.length}</div>
+              <Sparkline values={board.sparks.todayTodo} />
+            </Link>
+            <Link href="/m/18" className="card p-3">
+              <div className="text-[11px] text-muted">我提交待复核</div>
+              <div className="text-2xl font-semibold">{board.config.minePending.length}</div>
+              <Sparkline values={board.sparks.assigned} />
+            </Link>
+            <Link href="/m/25?tab=ops" className="card p-3">
+              <div className="text-[11px] text-muted">失败同步</div>
+              <div className="text-2xl font-semibold">{board.config.failedSyncs.length}</div>
+              <Sparkline values={board.sparks.urgentOverdue} />
+            </Link>
+            <Link href="/m/25?tab=ops" className="card p-3">
+              <div className="text-[11px] text-muted">{board.config.degraded > 0 ? "! 降级告警" : "降级告警"}</div>
+              <div className="text-2xl font-semibold">{board.config.degraded}</div>
+              <Sparkline values={board.sparks.highRisk} />
+            </Link>
+          </div>
+          <section className="card p-4 text-sm">
+            <h2 className="mb-2 font-semibold">待我复核</h2>
+            {board.config.pendingReview.map((rule) => <Link key={rule.id} className="block" href="/m/18?status=review">{rule.code} {rule.question}</Link>)}
+            {!board.config.pendingReview.length ? <p className="text-muted">没有待你复核的规则。</p> : null}
+            <h2 className="mb-2 mt-3 font-semibold">我提交待复核</h2>
+            {board.config.minePending.map((rule) => <p key={rule.id}>{rule.code} · {rule.status}</p>)}
+            {!board.config.minePending.length ? <p className="text-muted">没有待复核的提交。</p> : null}
+            <h2 className="mb-2 mt-3 font-semibold">失败同步</h2>
+            {board.config.failedSyncs.map((row) => <p key={row.id} className="text-muted">{row.summary}</p>)}
+            {!board.config.failedSyncs.length ? <p className="text-muted">暂无失败同步。</p> : null}
+          </section>
+        </div>
+      ) : null}
+      {board.variant === "ops" && board.ops ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-3">
+            <Link href="/m/25" className="card p-3">
+              <div className="text-[11px] text-muted">配置变更审计</div>
+              <div className="text-2xl font-semibold">{board.ops.configChanges}</div>
+              <Sparkline values={board.sparks.todayTodo} />
+            </Link>
+            <Link href="/m/25?tab=ops" className="card p-3">
+              <div className="text-[11px] text-muted">失败同步</div>
+              <div className="text-2xl font-semibold">{board.ops.failedSyncs.length}</div>
+              <Sparkline values={board.sparks.urgentOverdue} />
+            </Link>
+            <Link href="/m/25?tab=ops" className="card p-3">
+              <div className="text-[11px] text-muted">{board.ops.degraded > 0 ? "! 24h 降级" : "24h 降级"}</div>
+              <div className="text-2xl font-semibold">{board.ops.degraded}</div>
+              <Sparkline values={board.sparks.highRisk} />
+            </Link>
+          </div>
+          <section className="card p-4 text-sm">
+            <h2 className="mb-2 font-semibold">同步日志</h2>
+            {board.ops.syncs.length ? board.ops.syncs.map((row) => <p key={row.id} className="text-sm text-muted">{row.summary}</p>) : <p className="text-sm text-muted">暂无同步日志</p>}
+            {board.ops.failedSyncs.map((row) => <p key={row.id} className="text-sm text-warn">! {row.summary}</p>)}
+          </section>
+        </div>
+      ) : null}
       <section className="card p-4">
         <h2 className="mb-2 text-sm font-semibold">我经手的五段进度</h2>
         <div className="grid gap-2 md:grid-cols-5">

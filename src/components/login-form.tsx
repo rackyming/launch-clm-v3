@@ -9,6 +9,7 @@ export function LoginForm({
   title,
   subtitle,
   hint,
+  demo = false,
 }: {
   centers: { code: string; name: string; brandTitle: string; brandSubtitle: string }[];
   fixedCode?: string;
@@ -16,6 +17,7 @@ export function LoginForm({
   title: string;
   subtitle: string;
   hint?: string;
+  demo?: boolean;
 }) {
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
@@ -56,6 +58,7 @@ export function LoginForm({
           <div>
             <h1 className="text-lg font-semibold text-navy">{title}</h1>
             <p className="text-xs text-slate-500">{subtitle}</p>
+            {demo ? <p className="text-xs font-semibold text-warn">演示环境 · 必须登录后才能切换身份，不会默认放行</p> : null}
           </div>
         </div>
         {showCenters ? (

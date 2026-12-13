@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { DrilldownBreadcrumb, DrilldownMetric } from "@/components/drilldown";
+import { RememberLink, RestoreScroll } from "@/components/drill-header";
 import { loadModuleDrill } from "@/server/module-drill";
 
 export async function ModuleDrillView({
@@ -11,6 +11,7 @@ export async function ModuleDrillView({
   code: string;
   query: Record<string, string | undefined>;
 }) {
+  if (query.id) return null;
   const frame = await loadModuleDrill(userId, code, query.drill);
   const back = query.back ? decodeURIComponent(query.back) : "";
   const showList = Boolean(query.drill);
@@ -27,7 +28,7 @@ export async function ModuleDrillView({
           </div>
           <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
             {frame.metrics.map((metric) => (
-              <DrilldownMetric key={metric.key} href={metric.href} label={metric.label} value={metric.value} hint={metric.hint} tone={metric.tone} alert={metric.tone === "danger" && Number(metric.value) > 0} />
+              <DrilldownMetric key={metric.key} href={metric.href} label={metric.label} value={metric.value} hint={metric.hint} tone={metric.tone} spark={metric.spark} alert={metric.tone === "danger" && Number(metric.value) > 0} />
             ))}
           </div>
         </>
@@ -37,16 +38,17 @@ export async function ModuleDrillView({
           <div className="flex items-center justify-between border-b border-line px-3 py-2 text-xs">
             <DrilldownBreadcrumb items={[{ label: "模块总览", href: `/m/${code}` }, { label: query.drill || "明细" }]} />
           </div>
-          <ul className="divide-y divide-[#EEF0F3]">
+          <RestoreScroll />
+          <ul className="divide-y divide-line">
             {frame.rows.map((row) => (
               <li key={row.id}>
-                <Link href={row.href} className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-[#F3F4F6]">
+                <RememberLink href={row.href} className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-canvas">
                   <span>
                     <span className="font-medium text-ink">{row.title}</span>
                     <span className="mt-0.5 block text-[11px] text-faint">{row.meta}</span>
                   </span>
                   <span className="text-faint">→</span>
-                </Link>
+                </RememberLink>
               </li>
             ))}
             {!frame.rows.length ? <li className="px-3 py-6 text-sm text-muted">暂无真实业务记录</li> : null}

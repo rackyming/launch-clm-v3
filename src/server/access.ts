@@ -1,5 +1,7 @@
+import { cellLocked, effectiveCell, readAclMatrix, type Verb } from "@/domain/acl-matrix";
 import { accessLevel, assertBusinessApproval, type Actor, type ContractScope } from "@/domain/permissions";
 import type { RoleCode } from "@/domain/catalog";
+import type { ErrorCode } from "@/domain/errors";
 import { activeCenterScope } from "./active-scope";
 import { audit, rid } from "./audit";
 import { boundaryFor, contractBelongsToCenter } from "./center-scope";
@@ -103,6 +105,42 @@ export async function requireVisible(actor: Actor, contractId: string) {
 export function requireApprover(actor: Actor) {
   const result = assertBusinessApproval(actor);
   if (!result.ok) throw new ApiError(result.error.code, 403, result.error.message);
+}
+
+export async function verbGranted(actor: { roleCode: string; accountKind?: string | null }, moduleCode: string, verb: Verb) {
+  const matrix = readAclMatrix(await cfg("acl.matrix", ""));
+  if (cellLocked(actor.roleCode, verb)) return false;
+  return effectiveCell(matrix, actor.roleCode, actor.accountKind, moduleCode)[verb];
+}
+
+/** Menu and write APIs share one matrix. cellLocked still blocks ROLE-11 / ROLE-12 review and approve. */
+export async function assertVerb(userId: string, moduleCode: string, verb: Verb, code: ErrorCode = verb === "config" ? "ERR-AUTH-004" : "ERR-AUTH-003", message?: string) {
+  const actor = await loadActor(userId);
+  if (!(await verbGranted(actor, moduleCode, verb))) {
+    await audit(actor.id, "ACCESS_DENIED", "module", moduleCode, `${code} verb=${verb}`, { result: "BLOCKED", category: "DENIED" });
+    throw new ApiError(code, 403, message);
+  }
+  return actor;
+}
+
+export async function assertAnyVerb(userId: string, checks: { moduleCode: string; verb: Verb }[], code: ErrorCode = "ERR-AUTH-003", message?: string) {
+  const actor = await loadActor(userId);
+  const ok = await Promise.all(checks.map((check) => verbGranted(actor, check.moduleCode, check.verb)));
+  if (!ok.some(Boolean)) {
+    await audit(actor.id, "ACCESS_DENIED", "module", checks.map((check) => check.moduleCode).join(","), `${code} verbs`, { result: "BLOCKED", category: "DENIED" });
+    throw new ApiError(code, 403, message);
+  }
+  return actor;
+}
+
+export async function moduleVerbs(userId: string, moduleCode: string) {
+  const actor = await loadActor(userId);
+  const matrix = readAclMatrix(await cfg("acl.matrix", ""));
+  const verbs = effectiveCell(matrix, actor.roleCode, actor.accountKind, moduleCode);
+  for (const verb of ["review", "approve"] as const) {
+    if (cellLocked(actor.roleCode, verb)) verbs[verb] = false;
+  }
+  return { actor, verbs };
 }
 
 export { audit, rid };

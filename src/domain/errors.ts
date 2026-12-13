@@ -58,6 +58,15 @@ export const ERRORS = {
 
 export type ErrorCode = keyof typeof ERRORS;
 
+export function explainError(code?: string, message?: string) {
+  if (code && code in ERRORS) {
+    const base = ERRORS[code as ErrorCode];
+    if (message && message !== base) return `${base}：${message}`;
+    return base;
+  }
+  return message || "操作没有完成，请稍后重试";
+}
+
 export function fail(code: ErrorCode, extra?: string) {
   return {
     ok: false as const,

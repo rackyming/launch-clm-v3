@@ -1,6 +1,6 @@
 import { TEMPLATES, missingInitiateFields, usesInitiateSchema } from "@/domain/initiate-fields";
 import { planRoute } from "@/domain/route";
-import { audit, loadActor } from "./access";
+import { assertVerb, audit, loadActor } from "./access";
 import { getAclState, previewVisible, saveAclMatrixGoverned } from "./acl-admin";
 import { exportAuditLogs, auditLogDetail, queryAuditLogs } from "./audit-query";
 import { filterWorkbench, panoramaContracts, panoramaDomains, panoramaExecutive, transferTasks, workbenchBoard, type BoardQuery } from "./boards";
@@ -129,24 +129,16 @@ export async function handleProduct(input: Input): Promise<unknown | undefined> 
 }
 
 async function importOa(userId: string, oaNo: string) {
-  const actor = await loadActor(userId);
-  if (actor.roleCode !== "ROLE-01" && actor.roleCode !== "ROLE-02") throw new ApiError("ERR-AUTH-003", 403, "仅经办人或业务负责人可发起");
+  const actor = await assertVerb(userId, "M-02", "write", "ERR-AUTH-003", "仅经办人或业务负责人可发起");
   if (!oaNo.trim()) throw new ApiError("ERR-FIELD-001", 422, "缺少商机号");
-  const party = await prisma.counterparty.findFirst();
-  if (!party) throw new ApiError("ERR-ROUTE-001", 400, "相对方不存在");
-  const { createContract } = await import("./engine");
-  const created = await createContract(userId, {
-    name: `OA ${oaNo}`,
-    categoryL1: "销售",
-    categoryL2: "产品与服务销售合同",
-    counterpartyId: party.id,
-    pricingMode: "FIXED",
-    bodyText: `商机号 ${oaNo}\n相对方：${party.name}\n`,
-    mode: "oa",
-    oaNo,
-  });
-  await audit(actor.id, "contract.extract", "contract", created.contractId, "降级：OA 适配器不可用，转手工");
-  return { ...created, degraded: true, reason: "OA 适配器不可用，已转为手工填写" };
+  await audit(actor.id, "contract.extract", "contract", oaNo.trim(), "降级：OA 适配器不可用，未预填相对方");
+  return {
+    degraded: true,
+    requireCounterparty: true,
+    oaNo: oaNo.trim(),
+    reason: "OA 适配器不可用，请选择相对方后重新抽取",
+    prefill: { name: `OA ${oaNo.trim()}`, projectRef: oaNo.trim() },
+  };
 }
 
 export async function syncInitiateContract(contractId: string) {

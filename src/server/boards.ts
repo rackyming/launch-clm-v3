@@ -683,9 +683,37 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
     const rank = (item: WorkItem) => (item.sla.state === "severe" || item.sla.state === "overdue" ? 0 : item.sla.state === "warn" ? 1 : item.risk === "HIGH" ? 2 : 3);
     return rank(a) - rank(b) || b.dwellDays - a.dwellDays;
   }).slice(0, 3);
+  const dayStart = (offset: number) => {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - offset);
+    return start;
+  };
+  const inDay = (date: Date, offset: number) => {
+    const start = dayStart(offset);
+    const end = dayStart(offset - 1);
+    return date >= start && date < end;
+  };
+  const series = (match: (offset: number) => number) => Array.from({ length: 7 }, (_, index) => match(6 - index));
+  const sparks = {
+    todayTodo: series((offset) => tasks.filter((task) => task.status === "PENDING" && inDay(task.createdAt, offset)).length),
+    urgentOverdue: series((offset) => tasks.filter((task) => task.status === "PENDING" && task.dueAt && task.dueAt < dayStart(offset - 1) && task.createdAt <= dayStart(offset - 1)).length),
+    assigned: series((offset) => new Set(tasks.filter((task) => inDay(task.createdAt, offset)).map((task) => task.contractId)).size),
+    highRisk: series((offset) => tasks.filter((task) => inDay(task.createdAt, offset) && task.contract.risks.some((risk) => risk.level === "HIGH" || risk.level === "BLOCK")).length),
+    doneThisWeek: series((offset) => tasks.filter((task) => task.completedAt && inDay(task.completedAt, offset)).length),
+  };
+  const governance = actor.roleCode === "ROLE-11" || actor.roleCode === "ROLE-12"
+    ? {
+        pendingReview: await prisma.ruleDef.findMany({ where: { status: "PENDING_REVIEW", NOT: { submittedBy: actor.id } }, take: 8, orderBy: { code: "asc" } }),
+        minePending: await prisma.ruleDef.findMany({ where: { status: { in: ["DRAFT", "PENDING_REVIEW"] }, submittedBy: actor.id }, take: 8, orderBy: { code: "asc" } }),
+        failedSyncs: await prisma.orgSyncLog.findMany({ where: { OR: [{ summary: { contains: "失败" } }, { summary: { contains: "降级" } }] }, orderBy: { createdAt: "desc" }, take: 6 }),
+        degraded: await prisma.integrationCall.count({ where: { degraded: true, createdAt: { gte: new Date(now.getTime() - 86400000) } } }),
+      }
+    : null;
   return {
     asOf: now.toISOString(),
     dataVersion,
+    sparks,
     variant: actor.roleCode === "ROLE-11" ? "config" : actor.roleCode === "ROLE-12" ? "ops" : "personal",
     roleCode: actor.roleCode,
     accountKind: actor.accountKind,
@@ -710,10 +738,16 @@ export async function workbenchBoard(userId: string, query: BoardQuery) {
       imports: await prisma.importBatch.count(),
       handovers: await prisma.handover.count(),
       syncFailures: await prisma.orgSyncLog.count({ where: { summary: { contains: "失败" } } }),
+      pendingReview: governance?.pendingReview || [],
+      minePending: governance?.minePending || [],
+      failedSyncs: governance?.failedSyncs || [],
+      degraded: governance?.degraded || 0,
     } : null,
     ops: actor.roleCode === "ROLE-12" ? {
       syncs: (await prisma.orgSyncLog.findMany({ orderBy: { createdAt: "desc" }, take: 5 })).map((row) => ({ id: row.id, summary: row.summary, at: row.createdAt.toISOString() })),
       configChanges: await prisma.auditEvent.count({ where: { category: "CONFIG" } }),
+      failedSyncs: governance?.failedSyncs || [],
+      degraded: governance?.degraded || 0,
     } : null,
     items,
     desk,

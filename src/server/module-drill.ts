@@ -1,5 +1,7 @@
+import { accessLevel } from "@/domain/permissions";
 import { stageOf } from "@/domain/flow-sla";
-import { loadActor } from "./access";
+import { actorAccessOptions, loadActor } from "./access";
+import { currentContractWhere } from "./active-scope";
 import { prisma } from "./db";
 
 export type DrillTone = "ok" | "warn" | "danger" | "progress" | "muted";
@@ -11,6 +13,7 @@ export type DrillMetric = {
   hint?: string;
   tone: DrillTone;
   href: string;
+  spark?: number[];
 };
 
 export type DrillRow = { id: string; title: string; meta: string; href: string };
@@ -27,36 +30,66 @@ function href(code: string, patch: Record<string, string | null | undefined>, ba
   return `/m/${code}${qs ? `?${qs}` : ""}`;
 }
 
+const CASE_PAGE: Record<string, string> = {
+  "02": "02", "03": "03", "04": "04", "05": "05", "07": "07", "08": "08",
+  "09": "09", "10": "10", "11": "11", "12": "12", "14": "03",
+};
+
 function caseHref(moduleCode: string, contractId: string) {
-  const target = moduleCode === "04" ? "04" : moduleCode === "05" ? "05" : moduleCode === "11" ? "11" : "03";
-  return `/m/${target}?id=${contractId}&back=${encodeURIComponent(`/m/${moduleCode}?drill=list`)}`;
+  const target = CASE_PAGE[moduleCode] || moduleCode;
+  const back = `/m/${moduleCode}?drill=list`;
+  if (moduleCode === "15") return `/m/15?case=${contractId}&back=${encodeURIComponent(back)}`;
+  return `/m/${target}?id=${contractId}&back=${encodeURIComponent(back)}`;
+}
+
+function sparkOf(dates: Date[], now = new Date()) {
+  return Array.from({ length: 7 }, (_, index) => {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (6 - index));
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return dates.filter((date) => date >= start && date < end).length;
+  });
 }
 
 async function scopedContracts(actor: Actor) {
-  const where = actor.accountKind === "SUPER_ADMIN" || actor.roleCode === "ROLE-10"
-    ? {}
-    : actor.accountKind === "CENTER_ADMIN"
-      ? { centerId: actor.homeCenterId || "__none__" }
-      : actor.roleCode === "ROLE-02"
-        ? { departmentId: actor.departmentId }
-        : actor.roleCode === "ROLE-04" || actor.roleCode === "ROLE-05" || actor.roleCode === "ROLE-09"
-          ? { legalEntityId: actor.legalEntityId }
-          : { OR: [{ ownerId: actor.id }, { tasks: { some: { assigneeId: actor.id } } }] };
-  return prisma.contract.findMany({
-    where,
+  const centerWhere = await currentContractWhere();
+  const options = await actorAccessOptions(actor.roleCode);
+  const rows = await prisma.contract.findMany({
+    where: centerWhere,
     orderBy: { updatedAt: "desc" },
-    take: 60,
+    take: 80,
     include: {
       department: { select: { name: true } },
       parties: { include: { counterparty: { select: { name: true } } } },
       risks: { select: { level: true, status: true } },
       fields: { select: { confidence: true } },
+      tasks: { select: { assigneeId: true, status: true, kind: true, nodeCode: true, dueAt: true } },
+      seals: { select: { id: true } },
+      archives: { select: { status: true, due: true } },
+      locks: { select: { valid: true } },
+      plans: { select: { due: true, confirmed: true, status: true } },
+      invoices: { select: { status: true } },
+      finances: { select: { direction: true, amount: true } },
+      reports: { select: { status: true } },
+      printBatches: { select: { status: true } },
     },
   });
+  return rows.filter((contract) => accessLevel(actor, {
+    id: contract.id,
+    ownerId: contract.ownerId,
+    departmentId: contract.departmentId,
+    legalEntityId: contract.legalEntityId,
+    assigneeIds: [...new Set([contract.ownerId, ...contract.tasks.map((task) => task.assigneeId)])],
+  }, new Date(), options.boundary, options.centerWide) !== "NONE");
 }
 
-function toRows(code: string, contracts: Awaited<ReturnType<typeof scopedContracts>>, drill?: string) {
+type Scoped = Awaited<ReturnType<typeof scopedContracts>>;
+
+function toRows(code: string, contracts: Scoped, drill: string | undefined, actorId: string) {
   const filtered = contracts.filter((contract) => {
+    if (drill === "mine") return contract.ownerId === actorId || contract.tasks.some((task) => task.assigneeId === actorId && task.status === "PENDING");
     if (!drill || drill === "list" || drill === "all") return true;
     if (drill === "draft") return ["DRAFT", "FIELD_CONFIRMING", "RETURNED"].includes(contract.status);
     if (drill === "review") return stageOf(contract.status) === "review";
@@ -77,27 +110,87 @@ function toRows(code: string, contracts: Awaited<ReturnType<typeof scopedContrac
 
 export async function loadModuleDrill(userId: string, code: string, drill?: string): Promise<DrillFrame> {
   const actor = await loadActor(userId);
-  const base = (key: string, label: string, value: number, tone: DrillTone, hint?: string): DrillMetric => ({
-    key, label, value, tone, hint, href: href(code, { drill: key }),
+  const base = (key: string, label: string, value: number, tone: DrillTone, dates: Date[] = [], hint?: string): DrillMetric => ({
+    key, label, value, tone, hint, href: href(code, { drill: key }), spark: sparkOf(dates),
   });
 
   if (["02", "03", "04", "05", "07", "08", "09", "10", "11", "12", "14", "15"].includes(code)) {
     const contracts = await scopedContracts(actor);
-    const low = contracts.filter((contract) => contract.fields.some((field) => field.confidence < 0.6)).length;
-    const high = contracts.filter((contract) => contract.risks.some((risk) => risk.level === "HIGH" || risk.level === "BLOCK")).length;
-    const metrics: DrillMetric[] = [
-      base("draft", "起草 / 退回", contracts.filter((contract) => stageOf(contract.status) === "draft").length, "muted"),
-      base("review", "审查中", contracts.filter((contract) => stageOf(contract.status) === "review").length, "progress"),
-      base("decide", "审批中", contracts.filter((contract) => stageOf(contract.status) === "decide").length, "progress"),
-      base("sign", "签署与履约", contracts.filter((contract) => stageOf(contract.status) === "sign").length, "progress"),
-      base("high", "高风险未闭环", high, high ? "danger" : "ok", "点进个案看命中依据"),
-      base("lowconf", "低置信字段合同", low, low ? "warn" : "muted"),
-    ];
-    return { title: `M-${code} 下钻`, metrics, rows: toRows(code, contracts, drill) };
+    const openHigh = (contract: Scoped[number]) => contract.risks.some((risk) => (risk.level === "HIGH" || risk.level === "BLOCK") && !["RESOLVED", "ACCEPTED"].includes(risk.status));
+    const dated = (list: Scoped) => list.map((contract) => contract.updatedAt);
+    const specs: Record<string, { title: string; metrics: { key: string; label: string; list: Scoped; tone: DrillTone; hint?: string }[] }> = {
+      "02": { title: "M-02 发起队列", metrics: [
+        { key: "mine", label: "我的草稿", list: contracts.filter((contract) => contract.ownerId === actor.id && stageOf(contract.status) === "draft"), tone: "muted" },
+        { key: "draft", label: "待补字段", list: contracts.filter((contract) => contract.fields.some((field) => field.confidence < 0.6)), tone: "warn" },
+        { key: "review", label: "已提交审查", list: contracts.filter((contract) => stageOf(contract.status) === "review"), tone: "progress" },
+      ] },
+      "03": { title: "M-03 我的合同", metrics: [
+        { key: "mine", label: "我的在办", list: contracts.filter((contract) => contract.ownerId === actor.id || contract.tasks.some((task) => task.assigneeId === actor.id && task.status === "PENDING")), tone: "progress" },
+        { key: "review", label: "待业务审阅", list: contracts.filter((contract) => contract.tasks.some((task) => task.kind === "BUSINESS" && task.status === "PENDING")), tone: "warn" },
+        { key: "sign", label: "已定稿", list: contracts.filter((contract) => contract.locks.some((lock) => lock.valid)), tone: "ok" },
+      ] },
+      "04": { title: "M-04 审查队列", metrics: [
+        { key: "mine", label: "待我处置", list: contracts.filter((contract) => contract.tasks.some((task) => task.assigneeId === actor.id && task.status === "PENDING" && task.kind === "COUNTERSIGN")), tone: "progress" },
+        { key: "high", label: "高风险未闭环", list: contracts.filter(openHigh), tone: "danger" },
+        { key: "review", label: "审查中", list: contracts.filter((contract) => stageOf(contract.status) === "review"), tone: "muted" },
+      ] },
+      "05": { title: "M-05 待我审批", metrics: [
+        { key: "mine", label: "待我投票", list: contracts.filter((contract) => contract.tasks.some((task) => task.assigneeId === actor.id && task.kind === "VOTE" && task.status === "PENDING")), tone: "progress" },
+        { key: "decide", label: "审批中", list: contracts.filter((contract) => stageOf(contract.status) === "decide"), tone: "muted" },
+        { key: "high", label: "含高风险", list: contracts.filter(openHigh), tone: "warn" },
+      ] },
+      "07": { title: "M-07 回传比对", metrics: [
+        { key: "mine", label: "待登记回传", list: contracts.filter((contract) => ["APPROVED", "FINAL_LOCKED"].includes(contract.status)), tone: "progress" },
+        { key: "high", label: "差异未处置", list: contracts.filter(openHigh), tone: "danger" },
+        { key: "sign", label: "已进入签署", list: contracts.filter((contract) => stageOf(contract.status) === "sign"), tone: "ok" },
+      ] },
+      "08": { title: "M-08 清洁版", metrics: [
+        { key: "mine", label: "可导出", list: contracts.filter((contract) => ["APPROVED", "FINAL_LOCKED", "COUNTERSIGNING"].includes(contract.status)), tone: "progress" },
+        { key: "review", label: "审查中", list: contracts.filter((contract) => stageOf(contract.status) === "review"), tone: "muted" },
+        { key: "high", label: "高风险未关", list: contracts.filter(openHigh), tone: "warn" },
+      ] },
+      "09": { title: "M-09 用印", metrics: [
+        { key: "mine", label: "待用印", list: contracts.filter((contract) => contract.status === "FINAL_LOCKED" || (contract.locks.some((lock) => lock.valid) && !contract.seals.length)), tone: "progress" },
+        { key: "sign", label: "已用印", list: contracts.filter((contract) => contract.seals.length > 0), tone: "ok" },
+        { key: "high", label: "被阻断", list: contracts.filter((contract) => openHigh(contract) && ["FINAL_LOCKED", "SEALING"].includes(contract.status)), tone: "danger", hint: "高风险未闭环不能用印" },
+      ] },
+      "10": { title: "M-10 归档", metrics: [
+        { key: "mine", label: "待回传归档", list: contracts.filter((contract) => ["SEALING", "ARCHIVING"].includes(contract.status) || ["NODE-09", "NODE-10"].includes(contract.currentNode || "")), tone: "progress" },
+        { key: "high", label: "归档逾期", list: contracts.filter((contract) => contract.archives.some((archive) => archive.due && archive.due < new Date().toISOString().slice(0, 10) && archive.status !== "ARCHIVED")), tone: "danger" },
+        { key: "sign", label: "已归档", list: contracts.filter((contract) => contract.archives.some((archive) => archive.status === "ARCHIVED")), tone: "ok" },
+      ] },
+      "11": { title: "M-11 履约", metrics: [
+        { key: "mine", label: "履约中", list: contracts.filter((contract) => contract.status === "PERFORMING" || stageOf(contract.status) === "sign"), tone: "progress" },
+        { key: "high", label: "逾期计划", list: contracts.filter((contract) => contract.plans.some((plan) => !plan.confirmed && plan.due < new Date().toISOString().slice(0, 10))), tone: "danger" },
+        { key: "draft", label: "待结清", list: contracts.filter((contract) => contract.status === "PERFORMING"), tone: "warn" },
+      ] },
+      "12": { title: "M-12 风险报告", metrics: [
+        { key: "mine", label: "未关闭", list: contracts.filter((contract) => contract.reports.some((report) => report.status !== "CLOSED")), tone: "warn" },
+        { key: "high", label: "高风险合同", list: contracts.filter(openHigh), tone: "danger" },
+        { key: "sign", label: "履约中", list: contracts.filter((contract) => contract.status === "PERFORMING"), tone: "muted" },
+      ] },
+      "14": { title: "M-14 台账", metrics: [
+        { key: "all", label: "可见合同", list: contracts, tone: "muted" },
+        { key: "mine", label: "我经办", list: contracts.filter((contract) => contract.ownerId === actor.id), tone: "progress" },
+        { key: "sign", label: "在档履行", list: contracts.filter((contract) => ["PERFORMING", "ARCHIVING", "SEALING"].includes(contract.status)), tone: "ok" },
+      ] },
+      "15": { title: "M-15 风险台账", metrics: [
+        { key: "high", label: "高风险", list: contracts.filter(openHigh), tone: "danger" },
+        { key: "mine", label: "待处置", list: contracts.filter((contract) => contract.risks.some((risk) => ["PENDING", "IN_PROGRESS", "ESCALATED"].includes(risk.status))), tone: "warn" },
+        { key: "sign", label: "已关闭项合同", list: contracts.filter((contract) => contract.risks.some((risk) => risk.status === "RESOLVED")), tone: "ok" },
+      ] },
+    };
+    const spec = specs[code];
+    return {
+      title: spec.title,
+      metrics: spec.metrics.map((metric) => base(metric.key, metric.label, metric.list.length, metric.tone, dated(metric.list), metric.hint)),
+      rows: toRows(code, contracts, drill, actor.id),
+    };
   }
 
   if (code === "06") {
-    const cards = await prisma.dingtalkCard.findMany({ orderBy: { createdAt: "desc" }, take: 30, include: { contract: { select: { name: true, contractNo: true } } } });
+    const cardWhere = actor.accountKind === "SUPER_ADMIN" ? {} : actor.roleCode === "ROLE-10" ? { contract: { legalEntityId: actor.legalEntityId } } : { userId: actor.id };
+    const cards = await prisma.dingtalkCard.findMany({ where: cardWhere, orderBy: { createdAt: "desc" }, take: 30, include: { contract: { select: { name: true, contractNo: true } } } });
     const open = cards.filter((card) => card.status === "OPEN" || card.status === "NEED_H5");
     return {
       title: "M-06 钉钉决策卡",
@@ -115,9 +208,17 @@ export async function loadModuleDrill(userId: string, code: string, drill?: stri
   }
 
   if (code === "13") {
+    const owned = await scopedContracts(actor);
+    const ids = owned.map((contract) => contract.id);
+    const idFilter = ids.length ? ids : ["__none__"];
     const [alerts, parties] = await Promise.all([
-      prisma.monitoringAlert.findMany({ orderBy: { createdAt: "desc" }, take: 30, include: { counterparty: true } }),
-      prisma.counterparty.count(),
+      prisma.monitoringAlert.findMany({
+        where: { OR: [{ contractId: { in: idFilter } }, { counterparty: { parties: { some: { contractId: { in: idFilter } } } } }] },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+        include: { counterparty: true },
+      }),
+      prisma.counterparty.count({ where: { parties: { some: { contractId: { in: idFilter } } } } }),
     ]);
     const open = alerts.filter((alert) => alert.status === "OPEN" || alert.status === "ACKED");
     return {
@@ -146,12 +247,14 @@ export async function loadModuleDrill(userId: string, code: string, drill?: stri
     return {
       title: "M-16 经营效率",
       metrics: metrics.length ? metrics : [{ key: "empty", label: "在途合同", value: 0, tone: "muted", href: href(code, { drill: "all" }) }],
-      rows: toRows(code, drill && drill !== "all" && drill !== "list" ? contracts.filter((contract) => contract.department.name === drill) : contracts, "all"),
+      rows: toRows(code, drill && drill !== "all" && drill !== "list" ? contracts.filter((contract) => contract.department.name === drill) : contracts, "all", actor.id),
     };
   }
 
   if (code === "17") {
-    const signals = await prisma.formalitySignal.findMany({ orderBy: { createdAt: "desc" }, take: 40 });
+    const owned = await scopedContracts(actor);
+    const idFilter = owned.length ? owned.map((contract) => contract.id) : ["__none__"];
+    const signals = await prisma.formalitySignal.findMany({ where: { contractId: { in: idFilter } }, orderBy: { createdAt: "desc" }, take: 40 });
     const hot = signals.filter((signal) => signal.indexScore > 0.45);
     return {
       title: "M-17 形式化监控",
@@ -163,7 +266,7 @@ export async function loadModuleDrill(userId: string, code: string, drill?: stri
         id: signal.id,
         title: signal.userName,
         meta: `指数 ${signal.indexScore.toFixed(2)} · ${signal.note || "无备注"}`,
-        href: caseHref(code, signal.contractId),
+        href: `/m/17?user=${signal.userId}&back=${encodeURIComponent(`/m/17?drill=${drill || "all"}`)}`,
       })),
     };
   }
@@ -270,7 +373,12 @@ export async function loadModuleDrill(userId: string, code: string, drill?: stri
 
   const since = new Date();
   since.setHours(0, 0, 0, 0);
-  const today = await prisma.auditEvent.findMany({ where: { createdAt: { gte: since } }, select: { category: true, result: true, action: true } });
+  const owned = await scopedContracts(actor);
+  const idFilter = owned.length ? owned.map((contract) => contract.id) : ["__none__"];
+  const today = await prisma.auditEvent.findMany({
+    where: { createdAt: { gte: since }, OR: [{ objectId: { in: idFilter } }, { actorId: actor.id }] },
+    select: { category: true, result: true, action: true },
+  });
   return {
     title: "M-25 操作审计日志",
     metrics: [

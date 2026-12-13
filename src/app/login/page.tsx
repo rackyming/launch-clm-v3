@@ -19,6 +19,7 @@ export default async function LoginPage() {
       title="元征合同风控"
       subtitle={multiCenter ? "选择组织中心后登录" : "使用邮箱和密码登录"}
       hint={hint}
+      demo={process.env.AUTH_MODE === "demo"}
     />
   );
 }

@@ -1,4 +1,4 @@
-const PALETTE = ["#E62129", "#6B777D", "#D97706", "#059669", "#9F1239", "#475569", "#C81920", "#A8141A"];
+const PALETTE = ["#1F2329", "#6B777D", "#D97706", "#059669", "#475569", "#334155", "#64748B", "#0F172A"];
 
 export function avatarColor(name: string) {
   const code = Array.from(name || "·").reduce((sum, char) => sum + char.charCodeAt(0), 0);

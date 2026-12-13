@@ -1,6 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { explainError } from "@/domain/errors";
+
+const ReadReadyContext = createContext({ active: false, ready: true });
+
+export function pushToast(kind: "ok" | "err", text: string) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("yz-toast", { detail: { kind, text } }));
+}
+
+export function ToastHost() {
+  const [item, setItem] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  useEffect(() => {
+    const onToast = (event: Event) => {
+      const detail = (event as CustomEvent<{ kind: "ok" | "err"; text: string }>).detail;
+      setItem(detail);
+      window.setTimeout(() => setItem(null), 4200);
+    };
+    window.addEventListener("yz-toast", onToast);
+    return () => window.removeEventListener("yz-toast", onToast);
+  }, []);
+  if (!item) return null;
+  return (
+    <div className={`card fixed bottom-4 right-4 z-50 max-w-sm px-3 py-2 text-sm ${item.kind === "err" ? "text-danger" : "text-ink"}`}>
+      {item.text}
+    </div>
+  );
+}
 
 export function LogoutButton() {
   return (
@@ -113,12 +140,14 @@ export function PostButton({
   label,
   tone = "ghost",
   reload = true,
+  nextHref,
 }: {
   url: string;
   payload?: Record<string, unknown>;
   label: string;
   tone?: "primary" | "ghost" | "danger";
   reload?: boolean;
+  nextHref?: string;
 }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,20 +162,28 @@ export function PostButton({
           const json = await res.json();
           setBusy(false);
           if (!json.ok) {
-            setMsg(`${json.error?.code || "ERR"} ${json.error?.message || "失败"}`);
+            const text = explainError(json.error?.code, json.error?.message);
+            setMsg(text);
+            pushToast("err", text);
             return;
           }
           if (json.data?.needH5 && json.data?.h5) {
             location.href = json.data.h5;
             return;
           }
-          setMsg("已完成");
+          const text = json.data?.message || (json.data?.next ? "已完成，正在前往下一步" : "已完成");
+          setMsg(text);
+          pushToast("ok", text);
+          if (json.data?.next || nextHref) {
+            location.href = json.data?.next || nextHref;
+            return;
+          }
           if (reload) location.reload();
         }}
       >
         {busy ? "处理中…" : label}
       </button>
-      {msg ? <span className="max-w-[280px] text-xs text-red-600">{msg}</span> : null}
+      {msg ? <span className="max-w-[280px] text-xs text-muted">{msg}</span> : null}
     </span>
   );
 }
@@ -163,6 +200,8 @@ export function JsonForm({
   tone?: "primary" | "danger";
 }) {
   const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const gate = useContext(ReadReadyContext);
   return (
     <form
       className="space-y-2"
@@ -173,14 +212,30 @@ export function JsonForm({
         data.forEach((value, key) => {
           payload[key] = value;
         });
+        const conclusion = String(payload.conclusion || "");
+        if (gate.active && !gate.ready && (conclusion === "AGREE" || conclusion === "")) {
+          const text = explainError("ERR-GATE-001", "阅读门槛未满足，还不能同意");
+          setMsg(text);
+          pushToast("err", text);
+          return;
+        }
+        setBusy(true);
         const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
         const json = await res.json();
+        setBusy(false);
         if (!json.ok) {
-          setMsg(`${json.error?.code} ${json.error?.message}`);
+          const text = explainError(json.error?.code, json.error?.message);
+          setMsg(text);
+          pushToast("err", text);
           return;
         }
         if (json.data?.needH5) {
           location.href = json.data.h5;
+          return;
+        }
+        pushToast("ok", json.data?.message || "已提交");
+        if (json.data?.next) {
+          location.href = json.data.next;
           return;
         }
         location.reload();
@@ -189,7 +244,9 @@ export function JsonForm({
       {fields.map((field) => (
         <label key={field.name} className="block text-xs text-slate-500">
           {field.label}
-          {field.options ? (
+          {field.type === "hidden" ? (
+            <input type="hidden" name={field.name} value={field.value || ""} />
+          ) : field.options ? (
             <select name={field.name} className="field mt-1" defaultValue={field.value}>
               {field.options.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -210,10 +267,10 @@ export function JsonForm({
           )}
         </label>
       ))}
-      <button className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`} type="submit">
-        {submitLabel}
+      <button className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`} type="submit" disabled={busy}>
+        {busy ? "提交中…" : submitLabel}
       </button>
-      {msg ? <div className="text-xs text-red-600">{msg}</div> : null}
+      {msg ? <div className="text-xs text-muted">{msg}</div> : null}
     </form>
   );
 }
@@ -261,10 +318,11 @@ export function ReadGate({
   const need = Math.ceil(requiredMs / 1000);
   const ready = expanded && ms >= requiredMs;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3">
+    <ReadReadyContext.Provider value={{ active: true, ready }}>
+    <div className="rounded-xl border border-line bg-card p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-semibold text-navy">K6 阅读计时 · 前台且背景展开才累计，切出页面即暂停</div>
-        <div className={`font-mono text-sm font-semibold ${ready ? "text-emerald-600" : "text-red-600"}`}>
+        <div className={`font-mono text-sm font-semibold ${ready ? "text-ok" : "text-warn"}`}>
           {String(sec).padStart(2, "0")}s / {need}s {paused ? "· 已暂停" : ""}
         </div>
       </div>
@@ -290,6 +348,7 @@ export function ReadGate({
       )}
       {children}
     </div>
+    </ReadReadyContext.Provider>
   );
 }
 

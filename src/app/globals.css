@@ -111,7 +111,34 @@ html[data-theme="dark"] {
   --disabled-bg: #1c2433;
   --brand-tint: #1c2433;
 }
+html[data-theme="dark"] {
+  --surface: #1c2433;
+  --danger-bg: #3f1d1d;
+  --warn-bg: #3a2a12;
+  --ok-bg: #052e26;
+  --progress-bg: #172554;
+}
 html[data-theme="dark"] .btn-ghost:hover { background: #1c2433; }
 html[data-theme="dark"] header { background: var(--card); }
 html[data-theme="dark"] .field { background: var(--card); color: var(--ink); border-color: var(--card-line); }
 html[data-theme="dark"] thead { color: var(--muted); }
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-slate-600,
+html[data-theme="dark"] .text-slate-400,
+html[data-theme="dark"] .text-muted { color: var(--muted); }
+html[data-theme="dark"] .text-ink,
+html[data-theme="dark"] .text-slate-900 { color: var(--ink); }
+html[data-theme="dark"] .bg-slate-50,
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-\[\#F7F5F5\],
+html[data-theme="dark"] .bg-\[\#F3F4F6\],
+html[data-theme="dark"] .bg-\[\#e9eef4\],
+html[data-theme="dark"] .hover\:bg-\[\#F3F4F6\]:hover { background: var(--surface); color: var(--ink); }
+html[data-theme="dark"] .border-slate-100,
+html[data-theme="dark"] .border-slate-200,
+html[data-theme="dark"] .border-line { border-color: var(--card-line); }
+html[data-theme="dark"] .text-red-600,
+html[data-theme="dark"] .text-red-700 { color: var(--danger); }
+html[data-theme="dark"] .bg-red-50 { background: var(--danger-bg); }
+.bg-surface { background: var(--surface, #f7f5f5); }
+:root { --surface: #f7f5f5; }
